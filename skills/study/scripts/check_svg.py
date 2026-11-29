@@ -6,7 +6,6 @@
 """
 from __future__ import annotations
 import argparse
-import colorsys
 import pathlib
 import re
 import sys
@@ -30,29 +29,6 @@ _LATEX_CMD_RE = re.compile(
     r"Gamma|Delta|Theta|Lambda|Xi|Pi|Sigma|Upsilon|Phi|Psi|Omega)\b"
 )
 _INLINE_LATEX_RE = re.compile(r"(?<!\d)\$(?=[A-Za-z\\{])[^$\n]{1,50}\$")
-_NAMED_COLORS = {
-    "red": (1.0, 0.0, 0.0),
-    "blue": (0.0, 0.0, 1.0),
-    "green": (0.0, 0.502, 0.0),
-    "orange": (1.0, 0.647, 0.0),
-    "purple": (0.502, 0.0, 0.502),
-    "yellow": (1.0, 1.0, 0.0),
-    "cyan": (0.0, 1.0, 1.0),
-    "aqua": (0.0, 1.0, 1.0),
-    "magenta": (1.0, 0.0, 1.0),
-    "pink": (1.0, 0.753, 0.796),
-    "brown": (0.647, 0.165, 0.165),
-    "teal": (0.0, 0.502, 0.502),
-    "navy": (0.0, 0.0, 0.502),
-    "indigo": (0.294, 0.0, 0.510),
-    "violet": (0.933, 0.510, 0.933),
-    "gold": (1.0, 0.843, 0.0),
-    "coral": (1.0, 0.498, 0.314),
-    "crimson": (0.863, 0.078, 0.235),
-    "maroon": (0.502, 0.0, 0.0),
-    "olive": (0.502, 0.502, 0.0),
-    "lime": (0.0, 1.0, 0.0),
-}
 
 
 def _local_tag(tag: str) -> str:
@@ -103,66 +79,6 @@ def _is_dark_color(fill: str) -> bool:
         except ValueError:
             return False
     return False
-
-
-def _parse_rgb_color(color_str: str) -> tuple[float, float, float] | None:
-    c = color_str.strip().lower()
-    if not c or c in {"none", "transparent", "currentcolor", "inherit", "black", "white", "gray", "grey", "silver"}:
-        return None
-    if c.startswith("url("):
-        return None
-    if c in _NAMED_COLORS:
-        return _NAMED_COLORS[c]
-    if c.startswith("#"):
-        hx = c[1:]
-        if len(hx) in {3, 4}:
-            if len(hx) == 4 and int(hx[3] * 2, 16) / 255.0 <= 0.05:
-                return None
-            try:
-                return tuple(int(hx[i] * 2, 16) / 255.0 for i in range(3))
-            except ValueError:
-                return None
-        if len(hx) in {6, 8}:
-            if len(hx) == 8 and int(hx[6:8], 16) / 255.0 <= 0.05:
-                return None
-            try:
-                return tuple(int(hx[i : i + 2], 16) / 255.0 for i in (0, 2, 4))
-            except ValueError:
-                return None
-        return None
-    m = re.match(r"rgba?\(\s*([^)]+)\)", c)
-    if m:
-        parts = [p.strip() for p in m.group(1).replace("/", ",").split(",")]
-        if len(parts) >= 3:
-            try:
-                if len(parts) >= 4 and float(parts[3]) <= 0.05:
-                    return None
-                vals: list[float] = []
-                for p in parts[:3]:
-                    if p.endswith("%"):
-                        vals.append(max(0.0, min(1.0, float(p[:-1]) / 100.0)))
-                    else:
-                        vals.append(max(0.0, min(1.0, float(p) / 255.0)))
-                return (vals[0], vals[1], vals[2])
-            except ValueError:
-                return None
-    return None
-
-
-def _cluster_main_hues(colors: list[str]) -> list[float]:
-    hue_clusters: list[float] = []
-    for col in colors:
-        rgb = _parse_rgb_color(col)
-        if rgb is None:
-            continue
-        if max(rgb) - min(rgb) < 0.18:
-            continue
-        h, s, v = colorsys.rgb_to_hsv(*rgb)
-        if s < 0.14 or v < 0.22:
-            continue
-        if not any(min(abs(h - ch), 1.0 - abs(h - ch)) < (30.0 / 360.0) for ch in hue_clusters):
-            hue_clusters.append(h)
-    return hue_clusters
 
 
 def _est_text_width(text: str, fs: float) -> float:
@@ -326,7 +242,6 @@ def check_svg_text(raw_text: str) -> list[str]:
     rects: list[tuple[int, tuple[float, float, float, float], bool, bool]] = []
     lines: list[tuple[int, tuple[float, float], tuple[float, float]]] = []
     texts: list[tuple[int, str, tuple[float, float, float, float]]] = []
-    raw_colors: list[str] = []
     z_counter = 0
 
     def walk(el: ET.Element, tx: float, ty: float, fs: float, anchor: str) -> None:
@@ -354,22 +269,11 @@ def check_svg_text(raw_text: str) -> list[str]:
             rw = _num(el.attrib.get("width"), vw, 0.0)
             rh = _num(el.attrib.get("height"), vh, 0.0)
             fill = _attr(el, style, "fill", "black")
-            stroke = _attr(el, style, "stroke", "none")
             fop = _num(_attr(el, style, "fill-opacity"), default=1.0)
             opaque = _is_opaque_fill(fill, opacity, fop)
             is_bg = opaque and rw >= 0.85 * vw and rh >= 0.85 * vh and not _is_dark_color(fill)
-            if not is_bg:
-                if fop > 0.05:
-                    raw_colors.append(fill)
-                raw_colors.append(stroke)
             rects.append((z_counter, (rx, ry, rx + rw, ry + rh), opaque, is_bg))
             return
-
-        for attr_name in ("fill", "stroke"):
-            if val := _attr(el, style, attr_name, ""):
-                if attr_name == "fill" and _num(_attr(el, style, "fill-opacity"), default=1.0) <= 0.05:
-                    continue
-                raw_colors.append(val)
 
         if tag == "line":
             stroke = _attr(el, style, "stroke", "none").lower()
@@ -432,9 +336,6 @@ def check_svg_text(raw_text: str) -> list[str]:
                     ts_style = _parse_style(ts)
                     ts_fs = _num(_attr(ts, ts_style, "font-size"), default=cur_fs)
                     ts_anchor = _attr(ts, ts_style, "text-anchor", cur_anchor) or cur_anchor
-                    for attr_name in ("fill", "stroke"):
-                        if val := _attr(ts, ts_style, attr_name, ""):
-                            raw_colors.append(val)
                     has_x = "x" in ts.attrib
                     has_y = "y" in ts.attrib
                     dy = _num(ts.attrib.get("dy"), default=0.0) if "dy" in ts.attrib else 0.0
@@ -461,10 +362,6 @@ def check_svg_text(raw_text: str) -> list[str]:
 
     if not any(is_bg for *_, is_bg in rects):
         issues.append("缺少覆盖底部的柔和浅底背景 <rect>（防暗黑模式黑字隐身）")
-
-    hue_clusters = _cluster_main_hues(raw_colors)
-    if len(hue_clusters) > 4:
-        issues.append(f"整图主色系达 {len(hue_clusters)} 种，超过 4 种上限")
 
     for _, rb, _, is_bg in rects:
         if is_bg:

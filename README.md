@@ -12,9 +12,9 @@ study-skill/
 │   └── lint_study.py           # 仓库级静态门禁、隐私零残留与绘图库冒烟自检脚本
 ├── skills/
 │   ├── study/                  # 独立伴学主技能（零外部技能依赖，可单独安装运行）
-│   │   ├── SKILL.md            # 精炼主干规程（内聚意图分流、单轮定性探针、通用推演防坑与讲义语感）
+│   │   ├── SKILL.md            # 精炼主干规程（内聚意图分流、单轮定性探针、通用推演边界与讲义语感）
 │   │   ├── VERSION             # 技能版本号
-│   │   ├── workflows/          # 3 份真按需外挂：绘图选型与施工（plotting.md）、落盘与双模板（archiving.md）、百页长卷总图（long-corpus.md）
+│   │   ├── workflows/          # 3 份真按需外挂：图示来源与工具分流施工（plotting.md）、落盘与双模板（archiving.md）、百页长卷总图（long-corpus.md）
 │   │   └── scripts/            # 绘图底座（plot_helper.py）、SVG/笔记快检（check_svg.py / check_notes.py）与更新检查（check_update.py）
 │   └── study-feedback/         # 伴学现场反馈记录与提报技能（可选安装）
 │       ├── SKILL.md            # 四要素高保真现场记录单生成与邮件 / GitHub Issue 外发规程
@@ -72,7 +72,7 @@ uv run --no-project skills/study/scripts/check_update.py --check
 
 # 暂缓提醒 7 天 / 忽略特定版本 / 永久关闭
 uv run --no-project skills/study/scripts/check_update.py --snooze 7
-uv run --no-project skills/study/scripts/check_update.py --ignore-version 0.5.0
+uv run --no-project skills/study/scripts/check_update.py --ignore-version 0.5.1
 uv run --no-project skills/study/scripts/check_update.py --disable
 ```
 
@@ -91,7 +91,7 @@ uv run --no-project skills/study/scripts/check_update.py --disable
 
 ## 贡献与本地门禁校验
 
-修改任何文档或脚本后，请执行仓库内置门禁脚本完成版本号一致、行数预算、双向路由对齐、文风红线、隐私路径零残留、更新自检与矢量绘图冒烟自检：
+修改任何文档或脚本后，请执行仓库内置门禁脚本完成版本号一致、行数预算、双向路由对齐、防宿主耦合、隐私路径零残留、更新自检与矢量绘图冒烟自检：
 
 ```bash
 uv run scripts/lint_study.py --dist-check

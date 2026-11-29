@@ -34,7 +34,6 @@ CHECK_UPDATE = SCRIPTS_DIR / "check_update.py"
 SUBMIT_FEEDBACK = FEEDBACK_DIR / "scripts" / "submit_feedback.py"
 STUDY_MAX_LINES = 200
 STUDY_MAX_CHARS = 12500
-STUDY_WARN_LINE_CHARS = 260
 SEMVER_RE = re.compile(r"^[vV]?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$")
 
 SLASH_CMD_RE = re.compile(
@@ -43,13 +42,6 @@ SLASH_CMD_RE = re.compile(
 EXT_SKILL_RE = re.compile(r"\b(?!study[-_]skill\b)[a-zA-Z0-9_]+[-_]skill\b", re.I)
 COUPLED_TOOL_RE = re.compile(r"\b(?:ask_question|write_file|AskUserQuestion|request_user_input)\b")
 CI_DEFAULT_USERS = {"runner", "ubuntu", "root", "admin", "administrator", "codespace", "git", "user", "default"}
-
-
-def strip_code_and_templates(md_text: str) -> str:
-    head = md_text.split("## 产出文档模板")[0]
-    head = re.sub(r"```.*?```", "", head, flags=re.S)
-    head = re.sub(r"`[^`]*`", "", head)
-    return head
 
 
 def find_external_skill_mention(raw_text: str) -> str | None:
@@ -99,8 +91,8 @@ def check_docs_and_assets() -> list[str]:
             errs.append(f"workflows/ 存在未注册到 SKILL.md 的孤儿文件: {unregistered_wfs}")
     for wf in sorted(WORKFLOWS_DIR.glob("*.md")) if WORKFLOWS_DIR.exists() else []:
         wn = len(wf.read_text(encoding="utf-8").splitlines())
-        if not (20 <= wn <= 80):
-            errs.append(f"workflows/{wf.name} 行数越界: {wn} (要求 20~80)")
+        if wn > 80:
+            errs.append(f"workflows/{wf.name} 行数超限: {wn} > 80")
 
     for req_asset in (PLOT_HELPER, CHECK_SVG, CHECK_NOTES, CHECK_UPDATE, SCRIPTS_DIR / "pyproject.toml", SCRIPTS_DIR / "uv.lock"):
         if not req_asset.exists():
@@ -120,17 +112,11 @@ def check_docs_and_assets() -> list[str]:
                 errs.append(f"仓库根目录 VERSION ({root_ver}) 与 study/VERSION ({study_ver}) 不一致")
 
     wf_files = sorted(WORKFLOWS_DIR.glob("*.md")) if WORKFLOWS_DIR.exists() else []
-    ref_files = sorted(REFS_DIR.glob("*.md")) if REFS_DIR.exists() else []
     base_dir = REPO_ROOT or STUDY_DIR.parent
-    spec_docs = [STUDY_MD, FEEDBACK_MD, *wf_files, *ref_files]
+    spec_docs = [STUDY_MD, FEEDBACK_MD, *wf_files]
     for doc in spec_docs:
         raw_doc = doc.read_text(encoding="utf-8")
-        prose = strip_code_and_templates(raw_doc)
         rel = doc.relative_to(base_dir)
-        if "！" in prose or "!" in prose:
-            errs.append(f"{rel} 正文含禁用感叹号")
-        for m in re.finditer(r"（([^）]{16,})）", prose):
-            errs.append(f"{rel} 含超长圆括号补丁 (>15字): （{m.group(1)[:18]}...）")
         if ext_sk := find_external_skill_mention(raw_doc):
             errs.append(f"{rel} 违规点名外部技能或命令: {ext_sk}")
         if m_tl := COUPLED_TOOL_RE.search(raw_doc):
@@ -143,7 +129,6 @@ def check_docs_and_assets() -> list[str]:
         STUDY_VERSION,
         FEEDBACK_MD,
         *wf_files,
-        *ref_files,
         PLOT_HELPER,
         CHECK_SVG,
         CHECK_NOTES,
@@ -231,12 +216,10 @@ def smoke_test_plot() -> list[str]:
             "dbuf = io.StringIO()\n"
             "with contextlib.redirect_stderr(dbuf):\n"
             "    fig_d, ax_d = ph.new_fig()\n"
-            "    for c in (ph.COLORS['blue'], ph.COLORS['red'], ph.COLORS['green'], ph.COLORS['orange'], '#7C3AED'):\n"
-            "        ax_d.plot([0, 1], [0.5, 0.5], color=c)\n"
             "    ax_d.text(0.5, 0.5, '重甲')\n"
             "    ax_d.text(0.51, 0.51, '重乙')\n"
             "    ph.save_svg(fig_d)\n"
-            "assert '[plot_helper 自检提示]' in dbuf.getvalue()\n"
+            "assert '文字重叠' in dbuf.getvalue(), dbuf.getvalue()\n"
             "fig3, ax3 = ph.new_3d_fig()\n"
             "ph.vec3d_drop(ax3, (3, 0, 4), label='k')\n"
             "y0, y1 = ax3.get_ylim3d()\n"
@@ -279,11 +262,11 @@ def smoke_test_plot() -> list[str]:
             "        pass\n"
             "fig_mc, ax_mc = ph.new_diagram()\n"
             "for idx, col in enumerate((ph.COLORS['blue'], ph.COLORS['red'], ph.COLORS['green'], ph.COLORS['orange'], '#7C3AED')):\n"
-            "    ph.draw_box(ax_mc, (1.2 + idx * 1.8, 2.4), f'块 {idx}', color=col)\n"
+            "    ph.draw_box(ax_mc, (1.0 + idx * 2.0, 2.4), f'阶段{idx}', color=col)\n"
             "mc_buf = io.StringIO()\n"
             "with contextlib.redirect_stderr(mc_buf):\n"
             "    ph.save_svg(fig_mc)\n"
-            "assert '主色' in mc_buf.getvalue(), mc_buf.getvalue()\n"
+            "assert '[plot_helper 自检提示]' not in mc_buf.getvalue(), mc_buf.getvalue()\n"
             "fig_ov, ax_ov = ph.new_diagram()\n"
             "ph.draw_box(ax_ov, (5.0, 2.4), r'过长公式 $\\frac{\\partial E_x}{\\partial z} + \\frac{\\partial H_y}{\\partial x}$', size=(0.6, 0.3))\n"
             "ov_buf = io.StringIO()\n"
@@ -327,24 +310,6 @@ def _load_module(mod_name: str, file_path: pathlib.Path):
         return mod
     finally:
         sys.dont_write_bytecode = prev_dont_write
-
-
-def collect_study_warnings() -> list[str]:
-    warns: list[str] = []
-    if STUDY_MD.exists():
-        head_lines = STUDY_MD.read_text(encoding="utf-8").split("## 产出文档模板")[0].splitlines()
-        warns.extend(
-            f"study/SKILL.md 第 {idx} 行偏长 ({len(line)} 字 > {STUDY_WARN_LINE_CHARS})"
-            for idx, line in enumerate(head_lines, start=1)
-            if len(line) > STUDY_WARN_LINE_CHARS
-        )
-    if PLOT_HELPER.exists():
-        ph_raw = PLOT_HELPER.read_text(encoding="utf-8")
-        if m_doc := re.match(r'\s*r?"""(.*?)"""', ph_raw, flags=re.S):
-            doc_lines = len(m_doc.group(1).splitlines())
-            if doc_lines > 25:
-                warns.append(f"plot_helper.py 顶部速查注释偏长 ({doc_lines} 行 > 25)")
-    return warns
 
 
 def smoke_test_check_svg() -> list[str]:
@@ -404,16 +369,7 @@ def smoke_test_check_svg() -> list[str]:
             '<rect x="260" y="20" width="60" height="40" fill="#D97706"/>'
             '<rect x="340" y="20" width="60" height="40" fill="#7C3AED"/></svg>'
         )
-        assert any("主色系" in x for x in mod.check_svg_text(five_colors))
-        four_ok = (
-            '<svg viewBox="0 0 400 160"><rect x="0" y="0" width="400" height="160" fill="#f4f6f8"/>'
-            '<rect x="20" y="20" width="60" height="40" fill="#BFDBFE" stroke="#2563EB"/>'
-            '<rect x="100" y="20" width="60" height="40" fill="#FEE2E2" stroke="#DC2626"/>'
-            '<rect x="180" y="20" width="60" height="40" fill="#DCFCE7" stroke="#059669"/>'
-            '<rect x="260" y="20" width="60" height="40" fill="#FEF3C7" stroke="#D97706"/>'
-            '<text x="30" y="100" fill="#334155">中性灰文字</text></svg>'
-        )
-        assert mod.check_svg_text(four_ok) == []
+        assert mod.check_svg_text(five_colors) == []
 
         with tempfile.TemporaryDirectory() as tmp:
             tdir = pathlib.Path(tmp)
@@ -759,9 +715,6 @@ def main() -> None:
         print("[FAIL] 门禁未通过:\n- " + "\n- ".join(errors))
         sys.exit(1)
 
-    if warns := collect_study_warnings():
-        print("[WARN] 可选排版提醒:\n- " + "\n- ".join(warns))
-
     wf_cnt = len(list(WORKFLOWS_DIR.glob("*.md"))) if WORKFLOWS_DIR.exists() else 0
     ver_str = STUDY_VERSION.read_text(encoding="utf-8").strip() if STUDY_VERSION.exists() else "?"
     study_lines = STUDY_MD.read_text(encoding="utf-8").splitlines()
@@ -774,7 +727,7 @@ def main() -> None:
         f"check_svg={len(CHECK_SVG.read_text(encoding='utf-8').splitlines())}行 | "
         f"check_notes={len(CHECK_NOTES.read_text(encoding='utf-8').splitlines())}行 | "
         f"submit_feedback={len(SUBMIT_FEEDBACK.read_text(encoding='utf-8').splitlines())}行 | "
-        "文风、纯自包含、文字转曲、隐私零残留、笔记体检与双类绘图冒烟全部通过"
+        "防耦合、纯自包含、文字转曲、隐私零残留、笔记体检与双类绘图冒烟全部通过"
     )
 
 

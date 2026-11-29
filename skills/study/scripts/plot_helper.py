@@ -1,7 +1,7 @@
 r"""study 伴学绘图底座与高频图元库（通过 uv run --project 调用；日常伴学期间只读不改）
 
 速查接口（未覆盖的新图型，直接用返回的原生 fig, ax 配合 Matplotlib / SciPy 自由绘制）：
-- COLORS: dict -> 语义高对比色盘 {'blue', 'green', 'orange', 'red', 'gray'}（单图主色 <= 4 种）
+- COLORS: dict -> 语义高对比色盘 {'blue', 'green', 'orange', 'red', 'gray'}
 - BWR_CMAP / SEQ_CMAP -> 红蓝双极色盘 / 浅蓝顺序色盘
 - new_fig(figsize=(6.8, 3.2), **subplot_kw) -> (fig, ax): 自适应排版白底网格画布
 - new_subplots(nrows=1, ncols=2, figsize=None, **kwargs) -> (fig, axes): 自动宽幅对照画布
@@ -14,11 +14,11 @@ r"""study 伴学绘图底座与高频图元库（通过 uv run --project 调用�
 - heatmap(ax, data, mask=None, fmt=".2g", vcenter_zero=True, cmap=None): 热力图 + 屏蔽格斜纹
 - note_box(ax, text, loc="auto", color="#334155"): 自动避开曲线的最空角落浅底说明框
 - label_point(ax, xy, text, offset=None, color=COLORS['blue'], dot=True): 16向防压线白底点位标注
-- save_svg(fig, svg_path=None, html_path=None, preview_png=None) -> str: 矢量文字转曲导出瘦身SVG
-提示：上下标一律用 $...$（勿敲裸上下标如 N₂ 或 10⁻⁸），中文放 $...$ 外，不用 \mathcal 与 \begin{...}（分块阵用矩形分格），含公式无需加粗。
+- save_svg(fig, svg_path=None, html_path=None, preview_png=None) -> str: 内置碰撞自检、文字转曲导出精简SVG与透明底HTML
+提示：上下标一律用 $...$（勿敲裸上下标如 N₂ 或 10⁻⁸），中文放 $...$ 外，不用 \begin{...}（分块阵用矩形分格），含公式无需加粗。
 """
 from __future__ import annotations
-import atexit, colorsys, importlib.util, io, pathlib, re, sys
+import atexit, importlib.util, io, pathlib, re, sys
 import matplotlib
 matplotlib.use("Agg")
 from matplotlib import cycler, patches
@@ -539,53 +539,13 @@ def _audit_figure(fig) -> list[str]:
     issues: list[str] = []
     renderer = fig.canvas.get_renderer()
     fig_bb = fig.bbox
-    hue_clusters: list[float] = []
-
-    def add_color(c) -> None:
-        try:
-            rgb = mcolors.to_rgb(c)
-        except Exception:
-            return
-        if max(rgb) - min(rgb) < 0.12:
-            return
-        h, s, v = colorsys.rgb_to_hsv(*rgb)
-        if s < 0.14 or v < 0.22:
-            return
-        if not any(min(abs(h - ch), 1.0 - abs(h - ch)) < (25.0 / 360.0) for ch in hue_clusters):
-            hue_clusters.append(h)
 
     for idx, ax in enumerate(fig.axes, start=1):
-        tag = f"子图{idx}" if len(fig.axes) > 1 else "图内"
-        for ln in ax.lines:
-            if _is_visible_artist(ln):
-                add_color(ln.get_color())
-        for col in ax.collections:
-            if not _is_visible_artist(col):
-                continue
-            for getter in ("get_facecolor", "get_edgecolor"):
-                if hasattr(col, getter):
-                    for col_rgba in getattr(col, getter)():
-                        if len(col_rgba) < 4 or col_rgba[3] > 0:
-                            add_color(col_rgba[:3])
-        for pt in ax.patches:
-            if not _is_visible_artist(pt):
-                continue
-            for getter in ("get_edgecolor", "get_facecolor"):
-                if hasattr(pt, getter):
-                    col_rgba = getattr(pt, getter)()
-                    if len(col_rgba) < 4 or col_rgba[3] > 0.05:
-                        add_color(col_rgba[:3])
         if hasattr(ax, "zaxis"):
             continue
-
+        tag = f"子图{idx}" if len(fig.axes) > 1 else "图内"
         ax_bb = ax.bbox
         in_texts = [t for t in ax.texts if not getattr(t, "_study_cell_text", False) and t.get_text().strip() and _is_visible_artist(t)]
-        for t in in_texts:
-            if (t_bp := t.get_bbox_patch()) is not None and _is_visible_artist(t_bp):
-                for getter in ("get_edgecolor", "get_facecolor"):
-                    col_rgba = getattr(t_bp, getter)()
-                    if len(col_rgba) < 4 or col_rgba[3] > 0.05:
-                        add_color(col_rgba[:3])
         all_texts = [*in_texts, *[t for t in (ax.title, ax.xaxis.label, ax.yaxis.label) if t.get_text().strip() and _is_visible_artist(t)]]
         t_boxes = [(t, _text_bbox_px(t, renderer, use_patch=True)) for t in all_texts]
         for i in range(len(t_boxes)):
@@ -649,8 +609,6 @@ def _audit_figure(fig) -> list[str]:
                 if min_d < 6.0:
                     issues.append(f"{tag}散点间距过近（{min_d:.1f}px < 6px）可能挤叠")
 
-    if len(hue_clusters) > 4:
-        issues.append(f"整图主色达 {len(hue_clusters)} 种，超过 4 种上限")
     return list(dict.fromkeys(issues))
 
 
