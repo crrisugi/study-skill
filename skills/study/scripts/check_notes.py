@@ -1,4 +1,4 @@
-"""伴学落盘笔记与配图完整度体检脚本（纯 Python 标准库，零外部依赖）
+"""伴学落盘笔记自动入库配图、蓝图状态同步与完整度体检脚本（纯 Python 标准库，零外部依赖）
 
 用法：
   python check_notes.py "<单张笔记.md路径>"
@@ -11,7 +11,9 @@ import atexit
 import importlib.util
 import pathlib
 import re
+import shutil
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -26,8 +28,8 @@ _INLINE_OR_DISPLAY_MATH_RE = re.compile(r"(?<!\\)\$\$|(?<!\\)\$[^$\n]+(?<!\\)\$"
 _INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 _EMBED_TAG_RE = re.compile(r"<agent-embed\b", re.I)
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\n]+)\)")
-_COLOR_CODE_RE = re.compile(r"(?:\\textcolor\b|\\color\s*\{|<span\b[^>]*\bcolor\s*:)", re.I)
 _ABS_TARGET_RE = re.compile(r"^(?:file:|https?://|[A-Za-z]:[/\\]|/|\\\\)", re.I)
+_UNSAVED_TAG_RE = re.compile(r"\s*[（(]\s*未落盘\s*[）)]")
 _CARD_ID_BODY = r"[0-9]+(?:\.[1-9][0-9]*)?_0\.[1-9][0-9]*|[0-9]+(?:\.[1-9][0-9]*)?"
 _PLAN_ROW_RE = re.compile(rf"^\|\s*卡\s*({_CARD_ID_BODY})(?![\d.A-Za-z_])")
 _CARD_FILE_RE = re.compile(rf"^卡\s*({_CARD_ID_BODY})(?:[_\-\s]|$)")
@@ -159,7 +161,24 @@ def _find_indented_math_lines(raw: str) -> list[tuple[int, int]]:
     return hits
 
 
-def check_note_file(md_path: pathlib.Path) -> tuple[list[str], set[pathlib.Path]]:
+def _try_stage_from_temp(asset_path: pathlib.Path, root_dir: pathlib.Path, temp_dir: pathlib.Path | None = None) -> bool:
+    assets_root = (root_dir / "assets").resolve()
+    try:
+        asset_path.relative_to(assets_root)
+    except ValueError:
+        return False
+    if asset_path.suffix.lower() not in _IMAGE_EXTS:
+        return False
+    src_dir = (temp_dir or pathlib.Path(tempfile.gettempdir())).resolve()
+    cand = src_dir / asset_path.name
+    if not cand.is_file() or cand.stat().st_size == 0:
+        return False
+    asset_path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(cand, asset_path)
+    return True
+
+
+def check_note_file(md_path: pathlib.Path, temp_dir: pathlib.Path | None = None) -> tuple[list[str], set[pathlib.Path]]:
     errors: list[str] = []
     referenced: set[pathlib.Path] = set()
     try:
@@ -187,6 +206,8 @@ def check_note_file(md_path: pathlib.Path) -> tuple[list[str], set[pathlib.Path]
         asset_path = (md_path.parent / target).resolve()
         referenced.add(asset_path)
         if not asset_path.is_file() or asset_path.stat().st_size == 0:
+            _try_stage_from_temp(asset_path, md_path.parent.resolve(), temp_dir=temp_dir)
+        if not asset_path.is_file() or asset_path.stat().st_size == 0:
             errors.append(f"{name} 引用的配图文件缺失或为空: {target}")
             continue
         if asset_path.suffix.lower() == ".svg":
@@ -198,9 +219,6 @@ def check_note_file(md_path: pathlib.Path) -> tuple[list[str], set[pathlib.Path]
                     ET.fromstring(svg_raw)
             except (OSError, UnicodeDecodeError, ET.ParseError) as err:
                 errors.append(f"{name} 引用的 SVG 无法解析 ({target}): {err}")
-
-    if _COLOR_CODE_RE.search(prose):
-        errors.append(f"{name} 正文含禁用公式或文字染色代码")
 
     indented_math = _find_indented_math_lines(raw)
     if indented_math:
@@ -249,7 +267,41 @@ def _parse_skipped_cards(blueprint_path: pathlib.Path) -> set[str]:
     return skipped
 
 
-def check_notes_dir(dir_path: pathlib.Path) -> tuple[list[str], list[str], dict]:
+def _sync_blueprint_saved_tags(blueprint_path: pathlib.Path, archived_ids: set[str]) -> int:
+    if not archived_ids or not blueprint_path.is_file():
+        return 0
+    try:
+        raw = blueprint_path.read_text(encoding="utf-8")
+    except OSError:
+        return 0
+    lines = raw.splitlines(keepends=True)
+    in_recap = False
+    cleared = 0
+    new_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if not in_recap:
+            if _RECAP_HEADING_RE.match(stripped):
+                in_recap = True
+            new_lines.append(line)
+            continue
+        if re.match(r"^##\s+\S", stripped):
+            in_recap = False
+            new_lines.append(line)
+            continue
+        m = _RECAP_ENTRY_CARD_RE.match(line)
+        if m and _normalize_card_id(m.group(1)) in archived_ids and _UNSAVED_TAG_RE.search(line):
+            updated = _UNSAVED_TAG_RE.sub("", line)
+            if updated != line:
+                cleared += 1
+                line = updated
+        new_lines.append(line)
+    if cleared > 0:
+        blueprint_path.write_text("".join(new_lines), encoding="utf-8")
+    return cleared
+
+
+def check_notes_dir(dir_path: pathlib.Path, temp_dir: pathlib.Path | None = None) -> tuple[list[str], list[str], dict]:
     errors: list[str] = []
     warnings: list[str] = []
     md_files = sorted(p for p in dir_path.glob("*.md") if p.is_file())
@@ -259,7 +311,7 @@ def check_notes_dir(dir_path: pathlib.Path) -> tuple[list[str], list[str], dict]
     all_refs: set[pathlib.Path] = set()
     disk_cards: dict[str, pathlib.Path] = {}
     for md in md_files:
-        f_errs, f_refs = check_note_file(md)
+        f_errs, f_refs = check_note_file(md, temp_dir=temp_dir)
         errors.extend(f_errs)
         all_refs.update(f_refs)
         if cm := _CARD_FILE_RE.match(md.stem):
@@ -269,6 +321,10 @@ def check_notes_dir(dir_path: pathlib.Path) -> tuple[list[str], list[str], dict]
             else:
                 disk_cards[cid] = md
 
+    blueprint = dir_path / "00_伴学脉络蓝图.md"
+    if blueprint.is_file() and disk_cards:
+        _sync_blueprint_saved_tags(blueprint, set(disk_cards))
+
     assets_dir = dir_path / "assets"
     orphans: list[pathlib.Path] = []
     if assets_dir.is_dir():
@@ -277,7 +333,6 @@ def check_notes_dir(dir_path: pathlib.Path) -> tuple[list[str], list[str], dict]
                 orphans.append(img)
                 warnings.append(f"assets/{img.name} 未被任何笔记 .md 引用（疑似孤儿图）")
 
-    blueprint = dir_path / "00_伴学脉络蓝图.md"
     planned_ids = _parse_blueprint_cards(blueprint) if blueprint.is_file() else []
     skipped_ids = _parse_skipped_cards(blueprint) if blueprint.is_file() else set()
 
@@ -311,8 +366,9 @@ def check_notes_dir(dir_path: pathlib.Path) -> tuple[list[str], list[str], dict]
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="伴学落盘笔记与配图完整度体检工具")
+    ap = argparse.ArgumentParser(description="伴学落盘笔记自动入库配图、蓝图状态同步与体检工具")
     ap.add_argument("target", type=pathlib.Path, help="待检查的单张笔记 .md 文件或笔记目录路径")
+    ap.add_argument("--temp-dir", type=pathlib.Path, default=None, help="可选指定临时配图源目录（默认取系统临时目录）")
     args = ap.parse_args(argv)
     target = args.target
 
@@ -321,15 +377,18 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if target.is_file():
-        errors, refs = check_note_file(target)
+        errors, refs = check_note_file(target, temp_dir=args.temp_dir)
         if errors:
             print("[FAIL] 笔记单卡体检未通过:\n- " + "\n- ".join(errors), file=sys.stderr)
             return 1
+        if cm := _CARD_FILE_RE.match(target.stem):
+            cid, _ = _parse_card_id(cm.group(1))
+            _sync_blueprint_saved_tags(target.parent / "00_伴学脉络蓝图.md", {cid})
         print(f"[PASS] 单卡体检通过: {target.name}（引用配图 {len(refs)} 张）")
         return 0
 
     if target.is_dir():
-        errors, warnings, summary = check_notes_dir(target)
+        errors, warnings, summary = check_notes_dir(target, temp_dir=args.temp_dir)
         if warnings:
             print("[WARN] 目录核对提醒:\n- " + "\n- ".join(warnings))
         if errors:

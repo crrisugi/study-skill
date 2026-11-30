@@ -632,7 +632,11 @@ def run_upgrade(skill_dir: pathlib.Path, yes: bool = False) -> int:
                 return 0
 
         backup_dir = pathlib.Path(tempfile.mkdtemp(prefix="study-skill-bak-"))
-        shutil.copytree(skill_dir, backup_dir / "study", ignore=shutil.ignore_patterns(".venv", "__pycache__"))
+        shutil.copytree(
+            skill_dir,
+            backup_dir / "study",
+            ignore=shutil.ignore_patterns(".venv", "__pycache__", "local_config.json"),
+        )
         sibling_fb = skill_dir.parent / "study-feedback"
         new_fb = repo_root / "skills" / "study-feedback"
         has_fb = sibling_fb.is_dir() and (sibling_fb / "SKILL.md").is_file() and new_fb.is_dir()
@@ -643,7 +647,7 @@ def run_upgrade(skill_dir: pathlib.Path, yes: bool = False) -> int:
                 ignore=shutil.ignore_patterns(".venv", "__pycache__", "local_config.json"),
             )
         try:
-            _sync_skill_tree(new_study, skill_dir, {".venv", "__pycache__"})
+            _sync_skill_tree(new_study, skill_dir, {".venv", "__pycache__", "local_config.json"})
             if has_fb:
                 _sync_skill_tree(new_fb, sibling_fb, {".venv", "__pycache__", "local_config.json"})
         except OSError as err:

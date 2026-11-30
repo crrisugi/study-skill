@@ -1,3 +1,6 @@
+local_config.json
+evals/
+*golden_cases*.md
 .venv/
 __pycache__/
 *.py[cod]

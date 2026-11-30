@@ -15,10 +15,11 @@ r"""study 伴学绘图底座与高频图元库（通过 uv run --project 调用�
 - note_box(ax, text, loc="auto", color="#334155"): 自动避开曲线的最空角落浅底说明框
 - label_point(ax, xy, text, offset=None, color=COLORS['blue'], dot=True): 16向防压线白底点位标注
 - save_svg(fig, svg_path=None, html_path=None, preview_png=None) -> str: 内置碰撞自检、文字转曲导出精简SVG与透明底HTML
-提示：上下标一律用 $...$（勿敲裸上下标如 N₂ 或 10⁻⁸），中文放 $...$ 外，不用 \begin{...}（分块阵用矩形分格），含公式无需加粗。
+- wrap_image_html(img_path, html_path) -> None: 将原图（PNG/JPG/WebP/SVG；CLI: --wrap-html <原图> <HTML>）打包为透明底内联HTML
+提示：上下标一律用 $...$（勿敲裸上下标如 N₂ 或 10⁻⁸），中文放 $...$ 外（环境变量或金额字面量写 \$HOME / \$100），不用 \begin{...}（分块阵用矩形分格），含公式无需加粗。
 """
 from __future__ import annotations
-import atexit, importlib.util, io, pathlib, re, sys
+import argparse, atexit, base64, importlib.util, io, mimetypes, pathlib, re, sys
 import matplotlib
 matplotlib.use("Agg")
 from matplotlib import cycler, patches
@@ -609,7 +610,45 @@ def _audit_figure(fig) -> list[str]:
                 if min_d < 6.0:
                     issues.append(f"{tag}散点间距过近（{min_d:.1f}px < 6px）可能挤叠")
 
+        for pt in ax.patches:
+            ep = getattr(pt, "_study_flow_endpoints", None)
+            if ep is None or not _is_visible_artist(pt):
+                continue
+            start_ep, end_ep, _ = ep
+            lbl_ep = getattr(pt, "_study_flow_label", None)
+            try:
+                verts = pt.get_transform().transform(pt.get_path().vertices)
+            except Exception:
+                continue
+            verts = verts[np.isfinite(verts).all(axis=1)] if verts.ndim == 2 and verts.shape[0] >= 2 else np.empty((0, 2))
+            if verts.shape[0] < 2:
+                continue
+            seg_pts: list[np.ndarray] = [verts]
+            for k in range(verts.shape[0] - 1):
+                d = float(np.hypot(verts[k + 1, 0] - verts[k, 0], verts[k + 1, 1] - verts[k, 1]))
+                if d > 3.0:
+                    n = min(60, int(np.ceil(d / 3.0)))
+                    u = np.linspace(0.0, 1.0, n + 1)[1:-1, None]
+                    seg_pts.append(verts[k] * (1.0 - u) + verts[k + 1] * u)
+            all_apts = np.vstack(seg_pts)
+            for t, bb in t_boxes:
+                if t in (start_ep, end_ep, lbl_ep):
+                    continue
+                if bb.width <= 6.0 or bb.height <= 6.0:
+                    continue
+                inside = (
+                    (all_apts[:, 0] >= bb.x0 + 2.5)
+                    & (all_apts[:, 0] <= bb.x1 - 2.5)
+                    & (all_apts[:, 1] >= bb.y0 + 2.5)
+                    & (all_apts[:, 1] <= bb.y1 - 2.5)
+                )
+                if int(inside.sum()) >= 2:
+                    issues.append(f"{tag}连线穿过框体 {t.get_text().splitlines()[0][:10]!r}")
+
     return list(dict.fromkeys(issues))
+
+
+_LITERAL_DOLLAR_TOKEN_RE = re.compile(r"(?<!\\)\$(?=(?:[0-9]+(?:\.[0-9]+)?|[A-Z_][A-Z0-9_]{1,})(?!\$)(?:\s|$|[^\w$\\{^_]))")
 
 
 def _check_texts_and_sanitize(fig) -> None:
@@ -617,6 +656,11 @@ def _check_texts_and_sanitize(fig) -> None:
         txt = t.get_text()
         if not txt:
             continue
+        sanitized = txt.replace(r"\$", "＄")
+        sanitized = _LITERAL_DOLLAR_TOKEN_RE.sub("＄", sanitized)
+        if sanitized != txt:
+            txt = sanitized
+            t.set_text(txt)
         for m_math in re.finditer(r"\$([^$]*)\$", txt):
             inner = m_math.group(1)
             if re.search(r"\\begin\s*\{", inner):
@@ -624,7 +668,7 @@ def _check_texts_and_sanitize(fig) -> None:
                 raise ValueError("Matplotlib mathtext 不支持 \\begin{...} 环境，分块矩阵或分段式请改用矩形框分格或分行 $...$ 绘制")
             if re.search(r"[\u4e00-\u9fff]", inner):
                 plt.close(fig)
-                raise ValueError(f"$...$ 内含中文 {inner!r} 会变缺字方块，请将中文移到 $...$ 外面")
+                raise ValueError(f"$...$ 内含中文 {inner!r} 会变缺字方块，请将中文移到 $...$ 外面（字面量美元符写 \\$）")
         plain = re.sub(r"\$[^$]*\$", "", txt)
         if m := _BARE_SUBSUP_RE.search(plain):
             plt.close(fig)
@@ -680,6 +724,31 @@ def save_svg(fig, svg_path: str | pathlib.Path | None = None, html_path: str | p
     return svg_str
 
 
+def wrap_image_html(img_path: str | pathlib.Path, html_path: str | pathlib.Path) -> None:
+    src = pathlib.Path(img_path)
+    dst = pathlib.Path(html_path)
+    if not src.is_file() or src.stat().st_size == 0:
+        raise FileNotFoundError(f"原图文件不存在或为空: {src}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    ext = src.suffix.lower()
+    if ext == ".svg":
+        svg_raw = src.read_text(encoding="utf-8")
+        idx = svg_raw.find("<svg")
+        body = svg_raw[idx:].strip() if idx >= 0 else svg_raw.strip()
+        if "style=" not in body[:120]:
+            body = re.sub(r"<svg\b", '<svg style="width:100%; height:auto; max-height:420px; display:block; margin:0 auto;"', body, count=1)
+    else:
+        mime = mimetypes.guess_type(src.name)[0] or f"image/{ext.lstrip('.') or 'png'}"
+        b64 = base64.b64encode(src.read_bytes()).decode("ascii")
+        body = f'<img src="data:{mime};base64,{b64}" style="max-width:100%; max-height:420px; display:block; margin:0 auto; border-radius:6px;" alt="{src.stem}"/>'
+    html_str = (
+        '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
+        '<body style="margin:0;padding:8px;background:transparent;">\n'
+        f"{body}\n</body></html>\n"
+    )
+    dst.write_text(html_str, encoding="utf-8")
+
+
 def _notify_update() -> None:
     try:
         upd = pathlib.Path(__file__).with_name("check_update.py")
@@ -700,3 +769,12 @@ def _notify_update() -> None:
 
 
 atexit.register(_notify_update)
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="study 绘图辅助与原图内联网页打包工具")
+    ap.add_argument("--wrap-html", nargs=2, metavar=("IMG_PATH", "HTML_PATH"), help="将原图打包为自适应透明底内联 HTML")
+    args = ap.parse_args()
+    if args.wrap_html:
+        wrap_image_html(args.wrap_html[0], args.wrap_html[1])
+        print(f"[OK] 已生成内联网页: {args.wrap_html[1]}")

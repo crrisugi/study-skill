@@ -28,7 +28,6 @@ REFS_DIR = STUDY_DIR / "references"
 WORKFLOWS_DIR = STUDY_DIR / "workflows"
 SCRIPTS_DIR = STUDY_DIR / "scripts"
 PLOT_HELPER = SCRIPTS_DIR / "plot_helper.py"
-CHECK_SVG = SCRIPTS_DIR / "check_svg.py"
 CHECK_NOTES = SCRIPTS_DIR / "check_notes.py"
 CHECK_UPDATE = SCRIPTS_DIR / "check_update.py"
 SUBMIT_FEEDBACK = FEEDBACK_DIR / "scripts" / "submit_feedback.py"
@@ -94,9 +93,11 @@ def check_docs_and_assets() -> list[str]:
         if wn > 80:
             errs.append(f"workflows/{wf.name} 行数超限: {wn} > 80")
 
-    for req_asset in (PLOT_HELPER, CHECK_SVG, CHECK_NOTES, CHECK_UPDATE, SCRIPTS_DIR / "pyproject.toml", SCRIPTS_DIR / "uv.lock"):
+    for req_asset in (PLOT_HELPER, CHECK_NOTES, CHECK_UPDATE, SCRIPTS_DIR / "pyproject.toml", SCRIPTS_DIR / "uv.lock"):
         if not req_asset.exists():
             errs.append(f"缺失 study/scripts 核心运行资产: {req_asset.name}")
+    if (SCRIPTS_DIR / "check_svg.py").exists():
+        errs.append("check_svg.py 已裁撤归位，不应残留在 study/scripts/")
     if not SUBMIT_FEEDBACK.exists():
         errs.append(f"缺失 study-feedback/scripts 核心运行资产: {SUBMIT_FEEDBACK.name}")
 
@@ -110,6 +111,14 @@ def check_docs_and_assets() -> list[str]:
             root_ver = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
             if root_ver != study_ver:
                 errs.append(f"仓库根目录 VERSION ({root_ver}) 与 study/VERSION ({study_ver}) 不一致")
+
+    study_gitignore = STUDY_DIR / ".gitignore"
+    if not study_gitignore.exists() or "local_config.json" not in study_gitignore.read_text(encoding="utf-8"):
+        errs.append("study/.gitignore 必须包含 local_config.json 隐私隔离项")
+
+    fb_gitignore = FEEDBACK_DIR / ".gitignore"
+    if not fb_gitignore.exists() or "local_config.json" not in fb_gitignore.read_text(encoding="utf-8"):
+        errs.append("study-feedback/.gitignore 必须包含 local_config.json 隐私隔离项")
 
     wf_files = sorted(WORKFLOWS_DIR.glob("*.md")) if WORKFLOWS_DIR.exists() else []
     base_dir = REPO_ROOT or STUDY_DIR.parent
@@ -130,7 +139,6 @@ def check_docs_and_assets() -> list[str]:
         FEEDBACK_MD,
         *wf_files,
         PLOT_HELPER,
-        CHECK_SVG,
         CHECK_NOTES,
         CHECK_UPDATE,
         SCRIPTS_DIR / "pyproject.toml",
@@ -148,7 +156,7 @@ def check_docs_and_assets() -> list[str]:
         if gh_dir.exists():
             public_files.extend(sorted(p for p in gh_dir.rglob("*") if p.is_file()))
 
-    priv_re = re.compile(r"(?:[A-Za-z]:[/\\]Users[/\\]|/(?:Users|home)/[a-zA-Z0-9_\u4e00-\u9fa5]+)", re.I)
+    priv_re = re.compile(r"(?:[A-Za-z]:[/\\](?:Users|DESKTOP)|/(?:Users|home)/[a-zA-Z0-9_\u4e00-\u9fa5]+)", re.I)
     for pf in public_files:
         if not pf.exists():
             continue
@@ -169,7 +177,7 @@ def check_dist_isolation(scan_root: pathlib.Path | None = None) -> list[str]:
         for p in sorted(root.rglob("*")):
             if ".git" in p.parts:
                 continue
-            if p.name in {".venv", "__pycache__"} or p.suffix in {".pyc", ".pyo"}:
+            if p.name in {"local_config.json", ".venv", "__pycache__", "evals"} or p.suffix in {".pyc", ".pyo"} or "golden_cases" in p.name:
                 errs.append(f"发版目录残留本地私有文件或缓存产物: {p.relative_to(base)}")
     if scan_root or REPO_ROOT:
         repo = scan_root or REPO_ROOT
@@ -272,7 +280,27 @@ def smoke_test_plot() -> list[str]:
             "ov_buf = io.StringIO()\n"
             "with contextlib.redirect_stderr(ov_buf):\n"
             "    ph.save_svg(fig_ov)\n"
-            "assert '撑出固定框体' in ov_buf.getvalue(), ov_buf.getvalue()\n",
+            "assert '撑出固定框体' in ov_buf.getvalue(), ov_buf.getvalue()\n"
+            "fig_dl, ax_dl = ph.new_diagram()\n"
+            "ph.draw_box(ax_dl, (3.0, 2.4), '读取 $HOME 与 $PATH')\n"
+            "ph.draw_box(ax_dl, (7.2, 2.4), r'金额 \\$100 与公式 $a_1$')\n"
+            "dl_buf = io.StringIO()\n"
+            "with contextlib.redirect_stderr(dl_buf):\n"
+            "    ph.save_svg(fig_dl)\n"
+            "assert '[plot_helper 自检提示]' not in dl_buf.getvalue() and 'missing' not in dl_buf.getvalue(), dl_buf.getvalue()\n"
+            "fig_pierce, ax_pierce = ph.new_diagram()\n"
+            "bp1 = ph.draw_box(ax_pierce, (1.8, 2.4), '起点')\n"
+            "bp_mid = ph.draw_box(ax_pierce, (5.0, 2.4), '中间阻挡框')\n"
+            "bp2 = ph.draw_box(ax_pierce, (8.2, 2.4), '终点')\n"
+            "ph.flow_arrow(ax_pierce, bp1, bp2)\n"
+            "pr_buf = io.StringIO()\n"
+            "with contextlib.redirect_stderr(pr_buf):\n"
+            "    ph.save_svg(fig_pierce)\n"
+            "assert '穿过框体' in pr_buf.getvalue(), pr_buf.getvalue()\n"
+            f"wrap_html = pathlib.Path({(pathlib.Path(tmp) / 'wrapped.html').as_posix()!r})\n"
+            f"ph.wrap_image_html({out_png.as_posix()!r}, wrap_html)\n"
+            "w_txt = wrap_html.read_text(encoding='utf-8')\n"
+            "assert 'data:image/png;base64,' in w_txt and 'background:transparent' in w_txt\n",
             encoding="utf-8",
         )
         env = os.environ.copy()
@@ -312,104 +340,6 @@ def _load_module(mod_name: str, file_path: pathlib.Path):
         sys.dont_write_bytecode = prev_dont_write
 
 
-def smoke_test_check_svg() -> list[str]:
-    if not CHECK_SVG.exists():
-        return []
-    mod = _load_module("study_check_svg_test", CHECK_SVG)
-    if mod is None:
-        return ["无法加载 check_svg.py 进行离线自检"]
-
-    try:
-        bad = (
-            '<svg viewBox="0 0 600 260"><rect x="0" y="0" width="600" height="260" fill="#f4f6f8"/>'
-            '<line x1="200" y1="40" x2="200" y2="220" stroke="#2563EB" stroke-width="3"/>'
-            '<text x="200" y="130" text-anchor="middle" font-size="13">箭杆正穿文字</text></svg>'
-        )
-        assert any("穿过文字" in x for x in mod.check_svg_text(bad))
-        masked = (
-            '<svg viewBox="0 0 600 260"><rect x="0" y="0" width="600" height="260" fill="#f4f6f8"/>'
-            '<line x1="200" y1="40" x2="200" y2="220" stroke="#2563EB" stroke-width="3"/>'
-            '<rect x="150" y="114" width="100" height="26" fill="#ffffff"/>'
-            '<text x="200" y="130" text-anchor="middle" font-size="13">遮罩保护</text></svg>'
-        )
-        assert mod.check_svg_text(masked) == []
-        offset = (
-            '<svg viewBox="0 0 600 260"><rect x="0" y="0" width="600" height="260" fill="#f4f6f8"/>'
-            '<line x1="160" y1="40" x2="160" y2="220" stroke="#2563EB" stroke-width="3"/>'
-            '<text x="180" y="130" text-anchor="start" font-size="13">错开通道</text></svg>'
-        )
-        assert mod.check_svg_text(offset) == []
-        dirty = (
-            '<svg viewBox="0 0 300 120"><text x="80" y="60" font-size="14">甲乙重叠</text>'
-            '<text x="90" y="62" font-size="14">乙甲重叠</text>'
-            '<text x="295" y="110" font-size="14">超出边界长文本</text></svg>'
-        )
-        d_issues = mod.check_svg_text(dirty)
-        assert len(d_issues) >= 3, d_issues
-
-        no_vb = '<svg width="300" height="120"><rect x="0" y="0" width="300" height="120" fill="#f4f6f8"/><text x="30" y="60">无视框</text></svg>'
-        assert any("viewBox" in x for x in mod.check_svg_text(no_vb))
-
-        latex_svg = (
-            r'<svg viewBox="0 0 400 160"><rect x="0" y="0" width="400" height="160" fill="#f4f6f8"/>'
-            r'<text x="40" y="60" font-size="13">$\alpha_1$ 与 \frac{a}{b}</text></svg>'
-        )
-        assert any("LaTeX" in x for x in mod.check_svg_text(latex_svg))
-        safe_text_svg = (
-            r'<svg viewBox="0 0 400 160"><rect x="0" y="0" width="400" height="160" fill="#f4f6f8"/>'
-            r'<text x="40" y="60" font-size="13">路径\n示例 售价$100 变量$HOME</text></svg>'
-        )
-        assert mod.check_svg_text(safe_text_svg) == []
-
-        five_colors = (
-            '<svg viewBox="0 0 460 160"><rect x="0" y="0" width="460" height="160" fill="#f4f6f8"/>'
-            '<rect x="20" y="20" width="60" height="40" fill="#2563EB"/>'
-            '<rect x="100" y="20" width="60" height="40" fill="#DC2626"/>'
-            '<rect x="180" y="20" width="60" height="40" fill="#059669"/>'
-            '<rect x="260" y="20" width="60" height="40" fill="#D97706"/>'
-            '<rect x="340" y="20" width="60" height="40" fill="#7C3AED"/></svg>'
-        )
-        assert mod.check_svg_text(five_colors) == []
-
-        with tempfile.TemporaryDirectory() as tmp:
-            tdir = pathlib.Path(tmp)
-            ok_svg = tdir / "ok.svg"
-            bad_svg = tdir / "bad.svg"
-            ok_html = tdir / "ok.html"
-            bad_html = tdir / "bad.html"
-            ok_svg.write_text(
-                '<svg style="font-family:sans-serif;" viewBox="0 0 320 120">'
-                '<rect x="0" y="0" width="320" height="120" fill="#f4f6f8"/>'
-                '<text x="30" y="60" font-size="13">规范框图</text></svg>',
-                encoding="utf-8",
-            )
-            bad_svg.write_text(r'<svg width="200" height="100"><text x="10" y="20">$\alpha$</text></svg>', encoding="utf-8")
-            r_ok = subprocess.run(
-                [sys.executable, str(CHECK_SVG), str(ok_svg), "--html", str(ok_html)],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
-            assert r_ok.returncode == 0, r_ok.stderr
-            h_txt = ok_html.read_text(encoding="utf-8")
-            assert "background:transparent" in h_txt and "width:100%" in h_txt and "font-family:sans-serif" in h_txt
-            assert h_txt.count("style=") <= 2
-            r_bad = subprocess.run(
-                [sys.executable, str(CHECK_SVG), str(bad_svg), "--html", str(bad_html)],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
-            assert r_bad.returncode != 0 and not bad_html.exists()
-    except AssertionError as err:
-        return [f"check_svg 离线断言失败: {err}"]
-    except Exception as err:
-        return [f"check_svg 离线自检异常: {err}"]
-    return []
-
-
 def smoke_test_check_notes() -> list[str]:
     if not CHECK_NOTES.exists():
         return []
@@ -433,7 +363,7 @@ def smoke_test_check_notes() -> list[str]:
             )
             good_card = root / "卡01_示例.md"
             good_card.write_text(
-                "# 卡 01｜示例（原位置：第 3.2 节）\n\n算例阶乘 `5!` 与推导 $n! = n(n-1)!$，对应 Eq. (3)！\n\n"
+                "# 卡 01｜示例（原位置：第 3.2 节）\n\n算例阶乘 `5!`、高亮 $\\textcolor{red}{x}$ 与推导 $n! = n(n-1)!$，对应 Eq. (3)！\n\n"
                 "![图注](assets/卡01_示例.svg)\n![原图](assets/卡01_原图.png)\n\n"
                 "```html\n<agent-embed src=\"demo.html\"></agent-embed>\n```\n",
                 encoding="utf-8",
@@ -445,12 +375,11 @@ def smoke_test_check_notes() -> list[str]:
             bad_card.write_text(
                 '<agent-embed src="bad.html"></agent-embed>\n'
                 "![坏图1](D:/abs/bad.svg)\n"
-                "![坏图2](assets/不存在.svg)\n"
-                r"这里有 $\textcolor{red}{x}$。" + "\n",
+                "![坏图2](assets/不存在.svg)\n",
                 encoding="utf-8",
             )
             errs_bad, _ = mod.check_note_file(bad_card)
-            assert len(errs_bad) >= 4, errs_bad
+            assert len(errs_bad) >= 3, errs_bad
             bad_card.unlink()
 
             indent_bad = root / "卡98_缩进公式.md"
@@ -550,6 +479,19 @@ def smoke_test_check_notes() -> list[str]:
             sk_errs2, sk_warns2, sk_sum2 = mod.check_notes_dir(skipped_dir)
             assert sk_errs2 == [] and sk_warns2 == [] and sk_sum2["missing_cards"] == [], (sk_errs2, sk_warns2, sk_sum2)
             assert sk_sum2["skipped_count"] == 3, sk_sum2
+
+            mock_temp = pathlib.Path(tmp) / "mock_temp"
+            mock_temp.mkdir()
+            (mock_temp / "卡01_自动图.svg").write_text(valid_svg, encoding="utf-8")
+            (mock_temp / "卡02_未存图.svg").write_text(valid_svg, encoding="utf-8")
+            (skipped_dir / "卡01_首卡.md").write_text("# 卡 01｜首卡\n\n![自动入库](assets/卡01_自动图.svg)\n", encoding="utf-8")
+            sk_errs3, sk_warns3, sk_sum3 = mod.check_notes_dir(skipped_dir, temp_dir=mock_temp)
+            assert sk_errs3 == [] and sk_warns3 == [], (sk_errs3, sk_warns3)
+            assert (skipped_dir / "assets" / "卡01_自动图.svg").is_file()
+            assert not (skipped_dir / "assets" / "卡02_未存图.svg").exists()
+            assert sk_sum3["card_count"] == 1 and sk_sum3["skipped_count"] == 2, sk_sum3
+            bp_after = (skipped_dir / "00_伴学脉络蓝图.md").read_text(encoding="utf-8")
+            assert "卡 01（核心）**：为卡 02 铺垫。\n" in bp_after and "卡 02**：完成收束。（未落盘）" in bp_after, bp_after
     except AssertionError as err:
         return [f"check_notes 离线断言失败: {err}"]
     except Exception as err:
@@ -704,7 +646,6 @@ def main() -> None:
     errors = (
         check_docs_and_assets()
         + smoke_test_plot()
-        + smoke_test_check_svg()
         + smoke_test_check_notes()
         + smoke_test_submit_feedback()
         + smoke_test_update_checker()
@@ -724,10 +665,9 @@ def main() -> None:
         f"workflows={wf_cnt}份双向对齐 | "
         f"study-feedback={len(FEEDBACK_MD.read_text(encoding='utf-8').splitlines())}行 | "
         f"plot_helper={len(PLOT_HELPER.read_text(encoding='utf-8').splitlines())}行 | "
-        f"check_svg={len(CHECK_SVG.read_text(encoding='utf-8').splitlines())}行 | "
         f"check_notes={len(CHECK_NOTES.read_text(encoding='utf-8').splitlines())}行 | "
         f"submit_feedback={len(SUBMIT_FEEDBACK.read_text(encoding='utf-8').splitlines())}行 | "
-        "防耦合、纯自包含、文字转曲、隐私零残留、笔记体检与双类绘图冒烟全部通过"
+        "防耦合、纯自包含、文字转曲、隐私零残留、自动入库体检与统一绘图冒烟全部通过"
     )
 
 

@@ -12,10 +12,10 @@ study-skill/
 │   └── lint_study.py           # 仓库级静态门禁、隐私零残留与绘图库冒烟自检脚本
 ├── skills/
 │   ├── study/                  # 独立伴学主技能（零外部技能依赖，可单独安装运行）
-│   │   ├── SKILL.md            # 精炼主干规程（内聚意图分流、单轮定性探针、通用推演边界与讲义语感）
+│   │   ├── SKILL.md            # 精炼主干规程（内聚主线底座摸底、承接探针、主干推演底线与末置按需沉淀）
 │   │   ├── VERSION             # 技能版本号
-│   │   ├── workflows/          # 3 份真按需外挂：图示来源与工具分流施工（plotting.md）、落盘与双模板（archiving.md）、百页长卷总图（long-corpus.md）
-│   │   └── scripts/            # 绘图底座（plot_helper.py）、SVG/笔记快检（check_svg.py / check_notes.py）与更新检查（check_update.py）
+│   │   ├── workflows/          # 4 份真按需外挂：科学绘图与原图内联（plotting.md）、蓝图与分步落盘（archiving.md）、百页长卷总图（long-corpus.md）、个人画像与卡点池（profile.md）
+│   │   └── scripts/            # 统一矢量绘图底座（plot_helper.py）、笔记自动入库与快检（check_notes.py）及更新检查（check_update.py）
 │   └── study-feedback/         # 伴学现场反馈记录与提报技能（可选安装）
 │       ├── SKILL.md            # 四要素高保真现场记录单生成与邮件 / GitHub Issue 外发规程
 │       └── scripts/            # 反馈外发脚本（submit_feedback.py）
@@ -83,10 +83,13 @@ uv run --no-project skills/study/scripts/check_update.py --disable
 两份技能均设有显式触发门禁，日常对话不会误触发：
 
 1. **启动伴学（`/study`）**：
-   - 输入 `/study` 并附上问题、公式截图、论文段落或源码路径；
-   - 单点概念或单步推导自动走**靶向直答**（零额外文件读取，首轮一屏答清）；整节论文、多步推导或源码模块自动走**分卡伴学**（首轮一站式确认深度档位与首卡关键探针 $\rightarrow$ 定稿蓝图并开讲首卡 $\rightarrow$ 沉静现代讲义推演、按需小例与 `.svg` 矢量配图 $\rightarrow$ 确认继续默认归档推进）。
-2. **记录伴学失真反馈（`/study-feedback`）**：
-   - 伴学过程中若遇到分卡失当、跳步或探针跑偏，直接输入 `/study-feedback`；
+   - 输入 `/study` 并附上问题、公式截图、论文段落或源码路径（孤立单点小问题直接简答，免建蓝图与探针）；
+   - 分卡伴学按四步推进：首轮点明核心问题、亮出初拟分卡思路并同屏发出主线 `1~3` 道关键前置探针 $\rightarrow$ 将真实学情与路线写入 `00_伴学脉络蓝图.md` 并开讲首卡 $\rightarrow$ 按学情推演主干机制（纯文字流程用原生 `Mermaid`，科学曲线与含公式框图走 `plot_helper.py` 导出 `.svg`） $\rightarrow$ 推进中途仅向蓝图追加一行收获，结课或暂停时按需逐张分步归档单卡讲义并沉淀个人理解卡点。
+2. **沉淀个人认知画像（`/study 画像`）**：
+   - 伴学中途（口头说明记入卡点）或结课确认记录的个体理解卡点，默认纯本地追加至 `~/.study/friction_pool.md`；
+   - 空闲时输入 `/study 画像`，可将跨课题复现的理解卡点与行文语态偏好聚类提炼至 `~/.study/profile.md`（日常伴学开局静默只读对齐，所有个人学情文件均存本地，绝不外发）。
+3. **记录伴学失真反馈（`/study-feedback`）**：
+   - 伴学过程中若遇到分卡失当、跳步或探针跑偏等技能表现问题，直接输入 `/study-feedback`；
    - 自动回扫当前伴学会话生成保真洗净的四要素 Markdown 记录单代码块，探测本机 `gh` 登录状态后，可按用户选择直接推送给维护者邮箱、通过 `gh` 一键提交至本仓库 GitHub Issues，或保留代码块手动提交。
 
 ## 贡献与本地门禁校验
