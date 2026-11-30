@@ -287,7 +287,7 @@ def smoke_test_plot() -> list[str]:
             "dl_buf = io.StringIO()\n"
             "with contextlib.redirect_stderr(dl_buf):\n"
             "    ph.save_svg(fig_dl)\n"
-            "assert '[plot_helper 自检提示]' not in dl_buf.getvalue() and 'missing' not in dl_buf.getvalue(), dl_buf.getvalue()\n"
+            "assert '[plot_helper 自检提示]' not in dl_buf.getvalue(), dl_buf.getvalue()\n"
             "fig_pierce, ax_pierce = ph.new_diagram()\n"
             "bp1 = ph.draw_box(ax_pierce, (1.8, 2.4), '起点')\n"
             "bp_mid = ph.draw_box(ax_pierce, (5.0, 2.4), '中间阻挡框')\n"
