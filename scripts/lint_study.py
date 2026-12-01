@@ -492,6 +492,30 @@ def smoke_test_check_notes() -> list[str]:
             assert sk_sum3["card_count"] == 1 and sk_sum3["skipped_count"] == 2, sk_sum3
             bp_after = (skipped_dir / "00_伴学脉络蓝图.md").read_text(encoding="utf-8")
             assert "卡 01（核心）**：为卡 02 铺垫。\n" in bp_after and "卡 02**：完成收束。（未落盘）" in bp_after, bp_after
+
+            lesson_dir = pathlib.Path(tmp) / "lesson_mode"
+            lesson_dir.mkdir()
+            (mock_temp / "第01课_矢量图.svg").write_text(valid_svg, encoding="utf-8")
+            (lesson_dir / "00_伴学脉络蓝图.md").write_text(
+                "# 00｜测试课题（进行中）\n\n"
+                "## 一、当前学情快照\n- **已验实底座**：微积分\n\n"
+                "## 二、动态教学计划\n"
+                "| 课次 | 主题与解决的问题 | 铺垫与拆课调整备注 | 状态 |\n"
+                "| :--- | :--- | :--- | :---: |\n"
+                "| 第 1_0.1 课 | 先修铺垫 | 无 | 已完成 |\n"
+                "| 第 1 课 | 主干推导 | 无 | 已完成 |\n"
+                "| 第 2 课 | 后续延伸 | 无 | 待学 |\n\n"
+                "## 三、各课关键结论留底\n- **第 1 课**：核心结论\n",
+                encoding="utf-8",
+            )
+            (lesson_dir / "第01_0.1课_先修铺垫.md").write_text("# 第 01_0.1 课｜先修\n", encoding="utf-8")
+            (lesson_dir / "第01课_主干推导.md").write_text(
+                "# 第 01 课｜主干\n\n![矢量图](assets/第01课_矢量图.svg)\n", encoding="utf-8"
+            )
+            ls_errs, ls_warns, ls_sum = mod.check_notes_dir(lesson_dir, temp_dir=mock_temp)
+            assert ls_errs == [] and ls_warns == [], (ls_errs, ls_warns)
+            assert ls_sum["card_count"] == 2 and ls_sum["planned_count"] == 3, ls_sum
+            assert (lesson_dir / "assets" / "第01课_矢量图.svg").is_file()
     except AssertionError as err:
         return [f"check_notes 离线断言失败: {err}"]
     except Exception as err:

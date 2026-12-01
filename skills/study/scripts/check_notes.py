@@ -31,13 +31,19 @@ _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\n]+)\)")
 _ABS_TARGET_RE = re.compile(r"^(?:file:|https?://|[A-Za-z]:[/\\]|/|\\\\)", re.I)
 _UNSAVED_TAG_RE = re.compile(r"\s*[（(]\s*未落盘\s*[）)]")
 _CARD_ID_BODY = r"[0-9]+(?:\.[1-9][0-9]*)?_0\.[1-9][0-9]*|[0-9]+(?:\.[1-9][0-9]*)?"
-_PLAN_ROW_RE = re.compile(rf"^\|\s*卡\s*({_CARD_ID_BODY})(?![\d.A-Za-z_])")
-_CARD_FILE_RE = re.compile(rf"^卡\s*({_CARD_ID_BODY})(?:[_\-\s]|$)")
+_PLAN_ROW_RE = re.compile(
+    rf"^\|\s*(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课)|卡\s*)({_CARD_ID_BODY})(?:\s*课)?(?![\d.A-Za-z_])"
+)
+_CARD_FILE_RE = re.compile(
+    rf"^(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课(?:[_\-\s]|$))|卡\s*(?=(?:{_CARD_ID_BODY})(?:[_\-\s]|$)))({_CARD_ID_BODY})(?:\s*课)?(?:[_\-\s]|$)"
+)
 _PREREQ_RE = re.compile(r"^(\d+)(?:\.([1-9]\d*))?_0\.([1-9]\d*)$")
 _MAIN_CARD_RE = re.compile(r"^(\d+)(?:\.([1-9]\d*))?$")
 _IMAGE_EXTS = {".svg", ".png", ".jpg", ".jpeg", ".webp"}
-_RECAP_HEADING_RE = re.compile(r"^##\s+.*已学主线")
-_RECAP_ENTRY_CARD_RE = re.compile(rf"^\s*(?:[-*+]|\d+[.)])\s*\**卡\s*({_CARD_ID_BODY})(?![\d.A-Za-z_])")
+_RECAP_HEADING_RE = re.compile(r"^##\s+.*(?:已学主线|各课关键结论)")
+_RECAP_ENTRY_CARD_RE = re.compile(
+    rf"^\s*(?:[-*+]|\d+[.)])\s*\**(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课)|卡\s*)({_CARD_ID_BODY})(?:\s*课)?(?![\d.A-Za-z_])"
+)
 
 
 def _strip_code(text: str) -> str:
@@ -245,6 +251,24 @@ def _parse_blueprint_cards(blueprint_path: pathlib.Path) -> list[str]:
     return planned
 
 
+def _parse_unstudied_cards(blueprint_path: pathlib.Path) -> tuple[set[str], bool]:
+    unstudied: set[str] = set()
+    uses_lesson = False
+    try:
+        lines = blueprint_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return unstudied, uses_lesson
+    for line in lines:
+        s = line.strip()
+        if m := _PLAN_ROW_RE.match(s):
+            if re.match(r"^\|\s*第\s*", s):
+                uses_lesson = True
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if len(cells) >= 4 and cells[-1] == "待学":
+                unstudied.add(_normalize_card_id(m.group(1)))
+    return unstudied, uses_lesson
+
+
 def _parse_skipped_cards(blueprint_path: pathlib.Path) -> set[str]:
     skipped: set[str] = set()
     try:
@@ -317,7 +341,8 @@ def check_notes_dir(dir_path: pathlib.Path, temp_dir: pathlib.Path | None = None
         if cm := _CARD_FILE_RE.match(md.stem):
             cid, _ = _parse_card_id(cm.group(1))
             if cid in disk_cards:
-                warnings.append(f"存在重号卡片 卡 {cid}: {disk_cards[cid].name} 与 {md.name}")
+                dup_label = f"重号讲义 第 {cid} 课" if md.stem.startswith("第") else f"重号卡片 卡 {cid}"
+                warnings.append(f"存在{dup_label}: {disk_cards[cid].name} 与 {md.name}")
             else:
                 disk_cards[cid] = md
 
@@ -331,16 +356,18 @@ def check_notes_dir(dir_path: pathlib.Path, temp_dir: pathlib.Path | None = None
         for img in sorted(assets_dir.iterdir()):
             if img.is_file() and img.suffix.lower() in _IMAGE_EXTS and img.resolve() not in all_refs:
                 orphans.append(img)
-                warnings.append(f"assets/{img.name} 未被任何笔记 .md 引用（疑似孤儿图）")
+                warnings.append(f"assets/{img.name} 未被任何讲义 .md 引用（疑似孤儿图）")
 
     planned_ids = _parse_blueprint_cards(blueprint) if blueprint.is_file() else []
     skipped_ids = _parse_skipped_cards(blueprint) if blueprint.is_file() else set()
+    unstudied_ids, uses_lesson = _parse_unstudied_cards(blueprint) if blueprint.is_file() else (set(), False)
 
     missing_cards: list[str] = []
     for cid in planned_ids:
-        if cid not in disk_cards and cid not in skipped_ids:
+        if cid not in disk_cards and cid not in skipped_ids and cid not in unstudied_ids:
             missing_cards.append(cid)
-            warnings.append(f"蓝图计划卡 卡 {cid} 尚未落盘")
+            label = f"第 {cid} 课" if uses_lesson else f"卡 {cid}"
+            warnings.append(f"蓝图计划项 {label} 尚未落盘")
 
     latest_card = (
         sorted(disk_cards.items(), key=lambda kv: (_card_sort_key(kv[0]), kv[1].name))[-1][1].name
@@ -384,7 +411,7 @@ def main(argv: list[str] | None = None) -> int:
         if cm := _CARD_FILE_RE.match(target.stem):
             cid, _ = _parse_card_id(cm.group(1))
             _sync_blueprint_saved_tags(target.parent / "00_伴学脉络蓝图.md", {cid})
-        print(f"[PASS] 单卡体检通过: {target.name}（引用配图 {len(refs)} 张）")
+        print(f"[PASS] 单篇讲义体检通过: {target.name}（引用配图 {len(refs)} 张）")
         return 0
 
     if target.is_dir():
@@ -392,14 +419,13 @@ def main(argv: list[str] | None = None) -> int:
         if warnings:
             print("[WARN] 目录核对提醒:\n- " + "\n- ".join(warnings))
         if errors:
-            print("[FAIL] 笔记目录体检未通过:\n- " + "\n- ".join(errors), file=sys.stderr)
+            print("[FAIL] 讲义目录体检未通过:\n- " + "\n- ".join(errors), file=sys.stderr)
             return 1
         latest = summary.get("latest_card") or "无"
-        skipped_note = f"（未落盘 {summary['skipped_count']} 张）" if summary.get("skipped_count") else ""
         total_planned = summary.get("planned_count", 0) or summary.get("card_count", 0)
         print(
-            f"[PASS] 笔记目录体检通过: {target.name} | 共 {summary.get('md_count', 0)} 份文档 | "
-            f"已存卡片 {summary.get('card_count', 0)}/{total_planned} 张{skipped_note} | "
+            f"[PASS] 讲义目录体检通过: {target.name} | 共 {summary.get('md_count', 0)} 份文档 | "
+            f"已归档讲义 {summary.get('card_count', 0)}/{total_planned} 份 | "
             f"最新: {latest} | 引用配图 {summary.get('referenced_asset_count', 0)} 张"
         )
         return 0
