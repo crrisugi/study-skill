@@ -1,4 +1,4 @@
-r"""study 伴学绘图底座与高频图元库（通过 uv run --project 调用；日常伴学期间只读不改）
+r"""study 伴学绘图底座与高频图元库（已装入 scripts 项目环境，直接 import plot_helper as ph；日常伴学只读不改）
 
 速查接口（未覆盖的新图型，直接用返回的原生 fig, ax 配合 Matplotlib / SciPy 自由绘制）：
 - COLORS: dict -> 语义高对比色盘 {'blue', 'green', 'orange', 'red', 'gray'}
@@ -648,7 +648,16 @@ def _audit_figure(fig) -> list[str]:
     return list(dict.fromkeys(issues))
 
 
-_LITERAL_DOLLAR_TOKEN_RE = re.compile(r"(?<!\\)\$(?=(?:[0-9]+(?:\.[0-9]+)?|[A-Z_][A-Z0-9_]{1,})(?!\$)(?:\s|$|[^\w$\\{^_]))")
+_LITERAL_DOLLAR_TOKEN_RE = re.compile(r"(?<!\\)\$(?=(?:[0-9]+(?:\.[0-9]+)?|[A-Z]{2,}[A-Z0-9_]*)(?!\$)(?:\s|$|[^\w$\\{^_]))")
+
+
+def _has_clean_math_pairs(s: str) -> bool:
+    n_dollar = s.count("$")
+    if n_dollar == 0:
+        return True
+    if n_dollar % 2 == 1:
+        return False
+    return all(not re.search(r"[\u4e00-\u9fff\n]", m.group(1)) for m in re.finditer(r"\$([^$]*)\$", s))
 
 
 def _check_texts_and_sanitize(fig) -> None:
@@ -657,10 +666,14 @@ def _check_texts_and_sanitize(fig) -> None:
         if not txt:
             continue
         sanitized = txt.replace(r"\$", "＄")
-        sanitized = _LITERAL_DOLLAR_TOKEN_RE.sub("＄", sanitized)
+        if not _has_clean_math_pairs(sanitized):
+            sanitized = _LITERAL_DOLLAR_TOKEN_RE.sub("＄", sanitized)
         if sanitized != txt:
             txt = sanitized
             t.set_text(txt)
+        if txt.count("$") % 2 == 1:
+            plt.close(fig)
+            raise ValueError(f"图内存在未闭合的单侧 '$' 符号：{txt!r}（公式请成对写 $...$，字面量美元符写 \\$）")
         for m_math in re.finditer(r"\$([^$]*)\$", txt):
             inner = m_math.group(1)
             if re.search(r"\\begin\s*\{", inner):
@@ -772,9 +785,13 @@ atexit.register(_notify_update)
 
 
 if __name__ == "__main__":
+    import runpy
     ap = argparse.ArgumentParser(description="study 绘图辅助与原图内联网页打包工具")
+    ap.add_argument("script", nargs="?", help="可选：直接运行指定的 Python 绘图脚本路径")
     ap.add_argument("--wrap-html", nargs=2, metavar=("IMG_PATH", "HTML_PATH"), help="将原图打包为自适应透明底内联 HTML")
     args = ap.parse_args()
     if args.wrap_html:
         wrap_image_html(args.wrap_html[0], args.wrap_html[1])
         print(f"[OK] 已生成内联网页: {args.wrap_html[1]}")
+    elif args.script:
+        runpy.run_path(args.script, run_name="__main__")

@@ -264,7 +264,7 @@ def _parse_unstudied_cards(blueprint_path: pathlib.Path) -> tuple[set[str], bool
             if re.match(r"^\|\s*第\s*", s):
                 uses_lesson = True
             cells = [c.strip() for c in s.strip("|").split("|")]
-            if len(cells) >= 4 and cells[-1] == "待学":
+            if len(cells) >= 4 and re.match(r"^(?:待|未)", cells[-1]):
                 unstudied.add(_normalize_card_id(m.group(1)))
     return unstudied, uses_lesson
 

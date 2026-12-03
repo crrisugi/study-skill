@@ -284,10 +284,20 @@ def smoke_test_plot() -> list[str]:
             "fig_dl, ax_dl = ph.new_diagram()\n"
             "ph.draw_box(ax_dl, (3.0, 2.4), '读取 $HOME 与 $PATH')\n"
             "ph.draw_box(ax_dl, (7.2, 2.4), r'金额 \\$100 与公式 $a_1$')\n"
+            "ax_dl.set_title(r'固定 $I_0/I_{\\mathrm{th}} = 1.15$：提高阶数 $K$ 不缩小 $a_{\\mathrm{th}}$')\n"
+            "ax_dl.text(5.0, 0.8, '目标 $25\\\\,\\\\mathrm{nm}$ ($I_0/I_{\\\\mathrm{th}}\\\\approx 1.005$)\\n$\\\\pm 1\\\\%$ 抖动 $\\\\Rightarrow$ 跳至 $43\\\\,\\\\mathrm{nm}$', ha='center')\n"
+            "ax_dl.text(5.0, 4.1, r'预算 $100，满足 $I_0/I_{\\mathrm{th}} = 1.15$', ha='center')\n"
             "dl_buf = io.StringIO()\n"
             "with contextlib.redirect_stderr(dl_buf):\n"
-            "    ph.save_svg(fig_dl)\n"
-            "assert '[plot_helper 自检提示]' not in dl_buf.getvalue(), dl_buf.getvalue()\n"
+            "    s_dl = ph.save_svg(fig_dl)\n"
+            "assert '[plot_helper 自检提示]' not in dl_buf.getvalue() and 'I_{\\\\mathrm{th}}' not in s_dl, dl_buf.getvalue()\n"
+            "try:\n"
+            "    fig_odd, ax_odd = ph.new_fig()\n"
+            "    ax_odd.set_title(r'未闭合公式 $I_0/I_{\\mathrm{th}} = 1.15')\n"
+            "    ph.save_svg(fig_odd)\n"
+            "    raise AssertionError('未拦截单侧未闭合 $ 符号')\n"
+            "except ValueError:\n"
+            "    pass\n"
             "fig_pierce, ax_pierce = ph.new_diagram()\n"
             "bp1 = ph.draw_box(ax_pierce, (1.8, 2.4), '起点')\n"
             "bp_mid = ph.draw_box(ax_pierce, (5.0, 2.4), '中间阻挡框')\n"
@@ -504,7 +514,8 @@ def smoke_test_check_notes() -> list[str]:
                 "| :--- | :--- | :--- | :---: |\n"
                 "| 第 1_0.1 课 | 先修铺垫 | 无 | 已完成 |\n"
                 "| 第 1 课 | 主干推导 | 无 | 已完成 |\n"
-                "| 第 2 课 | 后续延伸 | 无 | 待学 |\n\n"
+                "| 第 2 课 | 后续延伸 | 无 | 待学 |\n"
+                "| 第 3 课 | 收口总结 | 无 | 待讲 |\n\n"
                 "## 三、各课关键结论留底\n- **第 1 课**：核心结论\n",
                 encoding="utf-8",
             )
@@ -514,7 +525,7 @@ def smoke_test_check_notes() -> list[str]:
             )
             ls_errs, ls_warns, ls_sum = mod.check_notes_dir(lesson_dir, temp_dir=mock_temp)
             assert ls_errs == [] and ls_warns == [], (ls_errs, ls_warns)
-            assert ls_sum["card_count"] == 2 and ls_sum["planned_count"] == 3, ls_sum
+            assert ls_sum["card_count"] == 2 and ls_sum["planned_count"] == 4, ls_sum
             assert (lesson_dir / "assets" / "第01课_矢量图.svg").is_file()
     except AssertionError as err:
         return [f"check_notes 离线断言失败: {err}"]
