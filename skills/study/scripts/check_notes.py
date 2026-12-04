@@ -21,14 +21,14 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-_FENCED_CODE_RE = re.compile(r"(?:```.*?```|~~~.*?~~~)", re.S)
+_BLOCK_START_RE = re.compile(r"^(?:#{1,6}(?:\s|$)|(?:-{3,}|\*{3,}|_{3,})(?:\s|$)|\|)")
 _FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
 _LIST_MARKER_RE = re.compile(r"^([ ]*)((?:[-*+]|\d{1,9}[.)])[ ]+)")
 _INLINE_OR_DISPLAY_MATH_RE = re.compile(r"(?<!\\)\$\$|(?<!\\)\$[^$\n]+(?<!\\)\$")
-_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+_INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)")
 _EMBED_TAG_RE = re.compile(r"<agent-embed\b", re.I)
-_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\n]+)\)")
-_ABS_TARGET_RE = re.compile(r"^(?:file:|https?://|[A-Za-z]:[/\\]|/|\\\\)", re.I)
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\n]*)\)")
+_ABS_TARGET_RE = re.compile(r"^(?:file:|https?://|[A-Za-z]:|[/\\])", re.I)
 _UNSAVED_TAG_RE = re.compile(r"\s*[（(]\s*未落盘\s*[）)]")
 _CARD_ID_BODY = r"[0-9]+(?:\.[1-9][0-9]*)?_0\.[1-9][0-9]*|[0-9]+(?:\.[1-9][0-9]*)?"
 _PLAN_ROW_RE = re.compile(
@@ -47,8 +47,45 @@ _RECAP_ENTRY_CARD_RE = re.compile(
 
 
 def _strip_code(text: str) -> str:
-    no_fence = _FENCED_CODE_RE.sub("", text)
-    return _INLINE_CODE_RE.sub("", no_fence)
+    prose: list[str] = []
+    fence_char = ""
+    fence_len = fence_container = 0
+    list_indents: list[int] = []
+    can_start_indented_code = True
+    for line in text.splitlines(keepends=True):
+        expanded = line.expandtabs(4)
+        stripped = expanded.strip()
+        indent = len(expanded) - len(expanded.lstrip(" "))
+        if fence_char:
+            if indent <= fence_container + 3 and len(stripped) >= fence_len and set(stripped) == {fence_char}:
+                fence_char = ""
+                can_start_indented_code = True
+            prose.append("\n")
+            continue
+        if not stripped:
+            prose.append(line)
+            can_start_indented_code = True
+            continue
+        while list_indents and indent < list_indents[-1]:
+            list_indents.pop()
+        active_indent = list_indents[-1] if list_indents else 0
+        if can_start_indented_code and indent >= active_indent + 4:
+            prose.append("\n")
+            continue
+        m_list = _LIST_MARKER_RE.match(expanded)
+        if m_list:
+            active_indent = m_list.end()
+            list_indents.append(active_indent)
+        rel = expanded[active_indent:]
+        if m_fence := _FENCE_OPEN_RE.match(rel):
+            marker = m_fence.group(1)
+            if marker[0] == "~" or "`" not in rel[m_fence.end() :]:
+                fence_char, fence_len, fence_container = marker[0], len(marker), active_indent
+                prose.append("\n")
+                continue
+        prose.append(line)
+        can_start_indented_code = not m_list and (stripped == ">" or bool(_BLOCK_START_RE.match(stripped)))
+    return _INLINE_CODE_RE.sub("", "".join(prose))
 
 
 def _parse_card_id(raw_id: str) -> tuple[str, tuple[int, int, int, int]]:
@@ -131,14 +168,17 @@ def _find_indented_math_lines(raw: str) -> list[tuple[int, int]]:
             can_start_indented_code = True
             continue
 
-        rel = expanded[active_indent:]
+        m_list = _LIST_MARKER_RE.match(expanded)
+        rel = expanded[m_list.end() if m_list else active_indent:]
         if m_fence := _FENCE_OPEN_RE.match(rel):
             marker = m_fence.group(1)
             rest_fence = rel[m_fence.end() :]
             if marker[0] == "~" or "`" not in rest_fence:
                 fence_char = marker[0]
                 fence_len = len(marker)
-                fence_container = active_indent
+                fence_container = m_list.end() if m_list else active_indent
+                if m_list:
+                    list_indents.append(m_list.end())
                 continue
 
         if stripped.startswith("$$"):
@@ -159,7 +199,7 @@ def _find_indented_math_lines(raw: str) -> list[tuple[int, int]]:
             can_start_indented_code = False
             continue
 
-        if stripped == ">" or stripped.startswith(("#", "---", "***", "___", "|")):
+        if stripped == ">" or _BLOCK_START_RE.match(stripped):
             can_start_indented_code = True
         else:
             can_start_indented_code = False
@@ -169,7 +209,9 @@ def _find_indented_math_lines(raw: str) -> list[tuple[int, int]]:
 
 def _try_stage_from_temp(asset_path: pathlib.Path, root_dir: pathlib.Path, temp_dir: pathlib.Path | None = None) -> bool:
     assets_root = (root_dir / "assets").resolve()
+    asset_path = asset_path.resolve()
     try:
+        assets_root.relative_to(root_dir.resolve())
         asset_path.relative_to(assets_root)
     except ValueError:
         return False
@@ -177,8 +219,10 @@ def _try_stage_from_temp(asset_path: pathlib.Path, root_dir: pathlib.Path, temp_
         return False
     src_dir = (temp_dir or pathlib.Path(tempfile.gettempdir())).resolve()
     cand = src_dir / asset_path.name
-    if not cand.is_file() or cand.stat().st_size == 0:
+    if cand.is_symlink() or cand.resolve().parent != src_dir or not cand.is_file() or cand.stat().st_size == 0:
         return False
+    if cand.resolve() == asset_path:
+        return True
     asset_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(cand, asset_path)
     return True
@@ -188,8 +232,8 @@ def check_note_file(md_path: pathlib.Path, temp_dir: pathlib.Path | None = None)
     errors: list[str] = []
     referenced: set[pathlib.Path] = set()
     try:
-        raw = md_path.read_text(encoding="utf-8")
-    except OSError as err:
+        raw = md_path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeError) as err:
         return [f"无法读取笔记文件 {md_path.name}: {err}"], referenced
 
     prose = _strip_code(raw)
@@ -209,10 +253,22 @@ def check_note_file(md_path: pathlib.Path, temp_dir: pathlib.Path | None = None)
             errors.append(f"{name} 图片引用禁止绝对路径或 file:// 链接: {target}")
             continue
 
-        asset_path = (md_path.parent / target).resolve()
+        try:
+            rel_path = pathlib.PurePosixPath(target.replace("\\", "/"))
+            if ".." in rel_path.parts or ":" in target or "\x00" in target:
+                raise ValueError
+            asset_path = (md_path.parent / pathlib.Path(*rel_path.parts)).resolve()
+            asset_path.relative_to(md_path.parent.resolve())
+        except (ValueError, OSError, RuntimeError):
+            errors.append(f"{name} 图片引用路径越界或无效: {target}")
+            continue
         referenced.add(asset_path)
         if not asset_path.is_file() or asset_path.stat().st_size == 0:
-            _try_stage_from_temp(asset_path, md_path.parent.resolve(), temp_dir=temp_dir)
+            try:
+                _try_stage_from_temp(asset_path, md_path.parent.resolve(), temp_dir=temp_dir)
+            except OSError as err:
+                errors.append(f"{name} 配图入库失败 ({target}): {err}")
+                continue
         if not asset_path.is_file() or asset_path.stat().st_size == 0:
             errors.append(f"{name} 引用的配图文件缺失或为空: {target}")
             continue
@@ -222,7 +278,8 @@ def check_note_file(md_path: pathlib.Path, temp_dir: pathlib.Path | None = None)
                 if "<svg" not in svg_raw.lower():
                     errors.append(f"{name} 引用的 SVG 缺少 <svg> 根节点: {target}")
                 else:
-                    ET.fromstring(svg_raw)
+                    if ET.fromstring(svg_raw).tag not in {"svg", "{http://www.w3.org/2000/svg}svg"}:
+                        errors.append(f"{name} 引用的 SVG 根节点不是 <svg>: {target}")
             except (OSError, UnicodeDecodeError, ET.ParseError) as err:
                 errors.append(f"{name} 引用的 SVG 无法解析 ({target}): {err}")
 
@@ -240,8 +297,8 @@ def check_note_file(md_path: pathlib.Path, temp_dir: pathlib.Path | None = None)
 def _parse_blueprint_cards(blueprint_path: pathlib.Path) -> list[str]:
     planned: list[str] = []
     try:
-        lines = blueprint_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+        lines = blueprint_path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError):
         return planned
     for line in lines:
         if m := _PLAN_ROW_RE.match(line.strip()):
@@ -255,8 +312,8 @@ def _parse_unstudied_cards(blueprint_path: pathlib.Path) -> tuple[set[str], bool
     unstudied: set[str] = set()
     uses_lesson = False
     try:
-        lines = blueprint_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+        lines = blueprint_path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError):
         return unstudied, uses_lesson
     for line in lines:
         s = line.strip()
@@ -272,8 +329,8 @@ def _parse_unstudied_cards(blueprint_path: pathlib.Path) -> tuple[set[str], bool
 def _parse_skipped_cards(blueprint_path: pathlib.Path) -> set[str]:
     skipped: set[str] = set()
     try:
-        lines = blueprint_path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+        lines = blueprint_path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError):
         return skipped
     in_recap = False
     for line in lines:
@@ -296,14 +353,14 @@ def _sync_blueprint_saved_tags(blueprint_path: pathlib.Path, archived_ids: set[s
         return 0
     try:
         raw = blueprint_path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return 0
     lines = raw.splitlines(keepends=True)
     in_recap = False
     cleared = 0
     new_lines: list[str] = []
     for line in lines:
-        stripped = line.strip()
+        stripped = line.lstrip("\ufeff").strip()
         if not in_recap:
             if _RECAP_HEADING_RE.match(stripped):
                 in_recap = True

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import http.client
 import io
 import json
+import math
 import os
 import pathlib
 import re
@@ -34,7 +36,7 @@ NOTIFY_TIMEOUT_SECONDS = 2.0
 UPGRADE_TIMEOUT_SECONDS = 20.0
 
 OPT_OUT_ENV_VARS = ("STUDY_NO_UPDATE_CHECK", "NO_UPDATE_NOTIFIER", "CI", "GITHUB_ACTIONS")
-SEMVER_RE = re.compile(r"^[vV]?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$")
+SEMVER_RE = re.compile(r"^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:\.(0|[1-9][0-9]*))?(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$")
 TAG_PATH_RE = re.compile(r"/releases/tag/([^/?#]+)")
 
 
@@ -56,6 +58,8 @@ def parse_semver(ver: str) -> tuple[int, int, int, tuple[tuple[int, int | str], 
         return (major, minor, patch, ())
     parts: list[tuple[int, int | str]] = []
     for item in pre_raw.split("."):
+        if item.isdigit() and len(item) > 1 and item.startswith("0"):
+            return None
         parts.append((0, int(item)) if item.isdigit() else (1, item))
     return (major, minor, patch, tuple(parts))
 
@@ -102,6 +106,16 @@ def load_cache(cache_path: pathlib.Path) -> dict:
         if cache_path.exists():
             data = json.loads(cache_path.read_text(encoding="utf-8"))
             if isinstance(data, dict):
+                for key in ("last_checked_at", "refresh_started_at", "snooze_until"):
+                    if key not in data:
+                        continue
+                    try:
+                        stamp = float(data[key])
+                        if not math.isfinite(stamp) or stamp < 0 or (key != "snooze_until" and stamp > time.time() + 300):
+                            raise ValueError
+                        data[key] = stamp
+                    except (TypeError, ValueError, OverflowError):
+                        data.pop(key)
                 return data
     except (OSError, ValueError):
         pass
@@ -117,10 +131,10 @@ def save_cache(cache_path: pathlib.Path, data: dict) -> None:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(payload)
             os.replace(tmp_name, cache_path)
-        except OSError:
+        except (OSError, ValueError):
             if os.path.exists(tmp_name):
                 os.unlink(tmp_name)
-    except OSError:
+    except (OSError, ValueError, TypeError):
         pass
 
 
@@ -151,6 +165,7 @@ def fetch_latest_release(timeout: float = HTTP_TIMEOUT_SECONDS) -> tuple[str | N
                     return normalize_version(tag), tag
                 return None, None
         except urllib.error.HTTPError as err:
+            err.close()
             if err.code in (301, 302, 303, 307, 308):
                 loc = err.headers.get("Location", "") if err.headers else ""
                 if tag := extract_tag_from_location(loc):
@@ -159,7 +174,7 @@ def fetch_latest_release(timeout: float = HTTP_TIMEOUT_SECONDS) -> tuple[str | N
             if err.code == 405 and method == "HEAD":
                 continue
             return None, None
-        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException):
             return None, None
     return None, None
 
@@ -527,10 +542,10 @@ def _safe_extract_tar_gz(tar_bytes: bytes, dest_dir: pathlib.Path) -> pathlib.Pa
         if not members:
             raise ValueError("压缩包为空")
         for member in members:
-            if member.issym() or member.islnk():
-                raise ValueError(f"拒绝含符号/硬链接的归档条目: {member.name}")
+            if not (member.isfile() or member.isdir()):
+                raise ValueError(f"拒绝非普通文件/目录的归档条目: {member.name}")
             m_path = pathlib.PurePosixPath(member.name)
-            if m_path.is_absolute() or ".." in m_path.parts:
+            if m_path.is_absolute() or ".." in m_path.parts or "\\" in member.name or ":" in member.name:
                 raise ValueError(f"拒绝越界归档路径: {member.name}")
             target = (dest_resolved / pathlib.Path(*m_path.parts)).resolve()
             if target != dest_resolved and dest_resolved not in target.parents:
@@ -543,11 +558,15 @@ def _safe_extract_tar_gz(tar_bytes: bytes, dest_dir: pathlib.Path) -> pathlib.Pa
 
 
 def _sync_skill_tree(src_dir: pathlib.Path, dst_dir: pathlib.Path, preserve_names: set[str]) -> None:
+    if src_dir.is_symlink() or dst_dir.is_symlink() or dst_dir.resolve() != dst_dir.parent.resolve() / dst_dir.name:
+        raise OSError(f"拒绝通过链接覆盖技能目录: {dst_dir}")
     dst_dir.mkdir(parents=True, exist_ok=True)
     incoming_top = {p.name for p in src_dir.iterdir()}
     for existing in list(dst_dir.iterdir()):
         if existing.name in preserve_names:
             continue
+        if existing.is_symlink() or not _is_subpath(existing, dst_dir):
+            raise OSError(f"拒绝通过链接覆盖技能文件: {existing}")
         if existing.name not in incoming_top:
             if existing.is_dir():
                 shutil.rmtree(existing)
@@ -592,7 +611,7 @@ def run_upgrade(skill_dir: pathlib.Path, yes: bool = False) -> int:
     try:
         with urllib.request.urlopen(req, timeout=UPGRADE_TIMEOUT_SECONDS) as resp:
             tar_bytes = resp.read()
-    except (urllib.error.URLError, TimeoutError, OSError) as err:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as err:
         print(f"[study] 下载发布包失败: {err}", file=sys.stderr)
         return 1
 
@@ -652,7 +671,12 @@ def run_upgrade(skill_dir: pathlib.Path, yes: bool = False) -> int:
                 _sync_skill_tree(new_fb, sibling_fb, {".venv", "__pycache__", "local_config.json"})
         except OSError as err:
             print(f"[study] 写入更新失败，正在从备份还原 ({backup_dir}): {err}", file=sys.stderr)
-            _sync_skill_tree(backup_dir / "study", skill_dir, {".venv", "__pycache__"})
+            try:
+                _sync_skill_tree(backup_dir / "study", skill_dir, {".venv", "__pycache__", "local_config.json"})
+                if has_fb:
+                    _sync_skill_tree(backup_dir / "study-feedback", sibling_fb, {".venv", "__pycache__", "local_config.json"})
+            except OSError as restore_err:
+                print(f"[study] 自动还原失败，请从备份手动恢复 ({backup_dir}): {restore_err}", file=sys.stderr)
             return 1
 
         _refresh_cache_now(skill_dir)

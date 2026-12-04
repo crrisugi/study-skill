@@ -18,7 +18,7 @@ description: >-
   2. **同轮出单与选路**：将下方四要素记录单包在 ```` ```markdown ```` 代码块内输出，请用户核对无涉密参数并选路（邮箱项置首，说明回复序号即可免配置发送）——`gh` 可用且已登录时三选一：① 推送到维护者邮箱（推荐）；② 一键提交到 `crrisugi/study-skill` GitHub Issue；③ 仅保留代码块。否则二选一：① 推送到维护者邮箱（推荐）；② 仅保留代码块并附 `https://github.com/crrisugi/study-skill/issues/new`。
   3. **通道执行与版本提示**：获同意后写入系统临时文件，运行 `"<本技能目录>/scripts/submit_feedback.py" --channel github|email --title "<一句话问题标题>" --body-file "<临时文件路径>" --delete-body-file` 告知结果（失败时保留代码块兜底）；结束前若同级存在 `study` 目录，顺带运行 `"<同级study目录>/scripts/check_update.py" --notify`，有新版输出时末尾附一行升级提示（同会话至多一次，绝不自动覆盖本地文件）。
 
-````markdown
+```markdown
 ### [YYYY-MM-DD] 一句话问题标题
 - **运行轨迹**：`<模型与思考档位>` ｜ 已读 `<profile/子文件/脚本>` ｜ 检测 `<结果>` ｜ `<第X课·第N轮>` ｜ 源指针 `<公开材料或匿名来源>`
 - **用户原话与卡点**：`<原样摘录用户反馈或追问，卡在哪一步>`
@@ -27,8 +27,8 @@ description: >-
 <details>
 <summary>原始失真切片</summary>
 
-```markdown
+~~~~markdown
 <保留真实公式、小标题、报错或交互原文的多行原始切片>
-```
+~~~~
 </details>
-````
+```

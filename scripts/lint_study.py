@@ -6,12 +6,14 @@
 """
 from __future__ import annotations
 import argparse
+import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
 import tempfile
+import time
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -33,25 +35,29 @@ CHECK_UPDATE = SCRIPTS_DIR / "check_update.py"
 SUBMIT_FEEDBACK = FEEDBACK_DIR / "scripts" / "submit_feedback.py"
 STUDY_MAX_LINES = 200
 STUDY_MAX_CHARS = 12500
-SEMVER_RE = re.compile(r"^[vV]?(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$")
+SEMVER_RE = re.compile(r"^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$")
 
-SLASH_CMD_RE = re.compile(
-    r"(?<![A-Za-z0-9_.:/<>\\~-])/(?!(?:study(?:-feedback)?|tmp|home|Users|usr|etc|var|dev|bin)\b)([a-z][a-z0-9_-]{2,})\b"
-)
-EXT_SKILL_RE = re.compile(r"\b(?!study[-_]skill\b)[a-zA-Z0-9_]+[-_]skill\b", re.I)
-COUPLED_TOOL_RE = re.compile(r"\b(?:ask_question|write_file|AskUserQuestion|request_user_input)\b")
+ALLOWED_SLASH_TOKENS = {"study", "study-feedback", "tmp", "home", "users", "usr", "etc", "var", "dev", "bin"}
+SLASH_CMD_RE = re.compile(r"(?<![A-Za-z0-9_.:/<>\\~-])/(?P<cmd>[a-z][a-z0-9_-]{2,})(?![A-Za-z0-9_-])")
+EXT_SKILL_RE = re.compile(r"(?<![A-Za-z0-9_-])([a-zA-Z0-9_-]+[-_]skill)(?![A-Za-z0-9_-])", re.I)
+COUPLED_TOOL_RE = re.compile(r"(?<![A-Za-z0-9_])(?:ask_question|write_file|AskUserQuestion|request_user_input)(?![A-Za-z0-9_])")
 CI_DEFAULT_USERS = {"runner", "ubuntu", "root", "admin", "administrator", "codespace", "git", "user", "default"}
 
 
 def find_external_skill_mention(raw_text: str) -> str | None:
-    cleaned = re.sub(r"https?://\S+", "", raw_text)
-    if m := SLASH_CMD_RE.search(cleaned):
-        return f"/{m.group(1)}"
-    if m := EXT_SKILL_RE.search(cleaned):
-        return m.group(0)
+    cleaned = re.sub(r"\]\(https?://[^)\s]+\)", "]()", raw_text)
+    cleaned = re.sub(r"https?://[^\s)>\]\"'`]+", "", cleaned)
+    for m in SLASH_CMD_RE.finditer(cleaned):
+        cmd = m.group("cmd")
+        if cmd.lower() not in ALLOWED_SLASH_TOKENS:
+            return f"/{cmd}"
+    for m in EXT_SKILL_RE.finditer(cleaned):
+        tok = m.group(1)
+        if tok.lower() not in {"study-skill", "study_skill"}:
+            return tok
     extra = [s.strip() for s in os.environ.get("EXTRA_FORBIDDEN_SKILLS", "").split(",") if s.strip()]
     if extra:
-        extra_re = re.compile(r"\b(?:" + "|".join(re.escape(s) for s in extra) + r")\b")
+        extra_re = re.compile(r"(?<![A-Za-z0-9_/-])(?:" + "|".join(re.escape(s) for s in extra) + r")(?![A-Za-z0-9_-])")
         if m := extra_re.search(cleaned):
             return m.group(0)
     return None
@@ -142,6 +148,7 @@ def check_docs_and_assets() -> list[str]:
         CHECK_NOTES,
         CHECK_UPDATE,
         SCRIPTS_DIR / "pyproject.toml",
+        SCRIPTS_DIR / "uv.lock",
         REPO_ROOT / "scripts" / "lint_study.py",
         SUBMIT_FEEDBACK,
         STUDY_DIR / ".gitignore",
@@ -156,12 +163,21 @@ def check_docs_and_assets() -> list[str]:
         if gh_dir.exists():
             public_files.extend(sorted(p for p in gh_dir.rglob("*") if p.is_file()))
 
-    priv_re = re.compile(r"(?:[A-Za-z]:[/\\](?:Users|DESKTOP)|/(?:Users|home)/[a-zA-Z0-9_\u4e00-\u9fa5]+)", re.I)
+    priv_re = re.compile(
+        r"(?:[A-Za-z]:(?:[/\\]|\\\\)(?:Users|DESKTOP)(?:[/\\]|\\\\)|/(?:Users|home)/[^/\s\"'`<>|]+)",
+        re.I,
+    )
+    user_re = None
+    if username and len(username) >= 2:
+        if username.isascii() and len(username) < 4:
+            user_re = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(username) + r"(?![A-Za-z0-9_])")
+        else:
+            user_re = re.compile(re.escape(username))
     for pf in public_files:
         if not pf.exists():
             continue
         raw = pf.read_text(encoding="utf-8")
-        if (username and len(username) >= 2 and username in raw) or priv_re.search(raw):
+        if (user_re and user_re.search(raw)) or priv_re.search(raw):
             errs.append(f"公开文件含本地私人路径或用户名残留: {pf.relative_to(base_dir)}")
 
     return errs
@@ -315,6 +331,8 @@ def smoke_test_plot() -> list[str]:
         )
         env = os.environ.copy()
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
         env["STUDY_NO_UPDATE_CHECK"] = "1"
         if not (SCRIPTS_DIR / ".venv").exists():
             env["UV_PROJECT_ENVIRONMENT"] = str(pathlib.Path(tmp) / "venv")
@@ -326,9 +344,12 @@ def smoke_test_plot() -> list[str]:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                timeout=120,
             )
         except FileNotFoundError:
             return ["未检测到 uv 命令，请先安装 uv: https://docs.astral.sh/uv/"]
+        except subprocess.TimeoutExpired:
+            return ["plot_helper 冒烟测试超时 (>120s)"]
         if proc.returncode != 0:
             return [f"plot_helper 冒烟测试失败:\n{proc.stderr or proc.stdout}"]
     return []
@@ -649,7 +670,14 @@ def smoke_test_update_checker() -> list[str]:
             (man_skill / "VERSION").write_text("0.4.0\n", encoding="utf-8")
             upd_cache = root / "upd_cache.json"
             upd_cache.write_text(
-                '{"last_checked_at": 9999999999.0, "last_status": "ok", "latest_version": "9.9.9", "latest_tag": "v9.9.9"}',
+                json.dumps(
+                    {
+                        "last_checked_at": time.time(),
+                        "last_status": "ok",
+                        "latest_version": "9.9.9",
+                        "latest_tag": "v9.9.9",
+                    }
+                ),
                 encoding="utf-8",
             )
             saved_env = {k: os.environ.get(k) for k in ("STUDY_UPDATE_CACHE_PATH", *mod.OPT_OUT_ENV_VARS)}
@@ -666,6 +694,17 @@ def smoke_test_update_checker() -> list[str]:
                         os.environ.pop(k, None)
                     else:
                         os.environ[k] = v
+
+            src_sync = root / "src_study"
+            dst_sync = root / "dst_study"
+            src_sync.mkdir()
+            dst_sync.mkdir()
+            (src_sync / "SKILL.md").write_text("# new\n", encoding="utf-8")
+            (dst_sync / "SKILL.md").write_text("# old\n", encoding="utf-8")
+            (dst_sync / "local_config.json").write_text('{"profile_path":"x"}', encoding="utf-8")
+            (dst_sync / "stale.md").write_text("stale", encoding="utf-8")
+            mod._sync_skill_tree(src_sync, dst_sync, {".venv", "__pycache__", "local_config.json"})
+            assert (dst_sync / "local_config.json").exists() and not (dst_sync / "stale.md").exists()
     except AssertionError as err:
         return [f"check_update 离线断言失败: {err}"]
     except Exception as err:
@@ -674,6 +713,8 @@ def smoke_test_update_checker() -> list[str]:
 
 
 def main() -> None:
+    if not __debug__:
+        raise SystemExit("[FAIL] 禁止在 Python 优化模式 (-O / PYTHONOPTIMIZE) 下运行门禁，防止断言静默失效")
     ap = argparse.ArgumentParser()
     ap.add_argument("--dist-check", action="store_true", help="检查发布目录是否零私有配置与零缓存残留")
     args = ap.parse_args()

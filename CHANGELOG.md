@@ -2,6 +2,22 @@
 
 All notable changes to `study-skill` will be documented in this file.
 
+## [0.7.3] - 2026-12-04
+
+### Changed
+- **跨模型零上下文盲审精修与执行位前移（`skills/study/SKILL.md` 保持 `37` 行 / `2,971` 字）**：
+  - **开讲前置依赖核对前移**：将未学概念与讲义/答疑自包含约束从开局配置长段末尾前移整合至第二步「连贯讲解」开头，明确开讲前先核对本课推演与算例的前置依赖（已知不熟或排在后课的概念先用直白语言铺垫或换用已熟对象，暂略旁支只点明作用、不超前堆砌未学专词），避免模型沿用原书算例时夹带未学概念；
+  - **排障支线边界纠偏与去内部词**：明确排障支线区分「模型疏漏按原规程补齐」与「确属规程限制且用户要求调整时才在本会话调整对应教学约束」，并将 `SKILL.md` 与 `workflows/archiving.md` 中的「洗稿」统一替换为「整理」；
+  - **跨单元临时配图隔离与纯终端兜底**：`workflows/plotting.md` 与 `workflows/archiving.md` 临时图命名补入 `<课题或单元短名>_` 前缀（`<课题或单元短名>_第XX课_图名.<后缀>`），防止长卷跨单元或多课题在系统临时目录同名覆盖串图；补齐纯文本终端不渲染图片或 Mermaid 时的文件路径与正文交代兜底，并统一 `<本技能目录>/scripts/plot_helper.py` 路径口径。
+
+### Fixed
+- **`study-feedback/SKILL.md` 代码围栏嵌套修复**：将四要素记录单内层切片围栏由反引号改为 `~~~~markdown`，避免按外层 ```` ```markdown ```` 输出时提前闭合代码块。
+- **确定性核心脚本深度加固（`plot_helper.py`、`check_notes.py`、`check_update.py`、`lint_study.py`）**：
+  - `plot_helper.py`：修复 NaN 断线、纯标记绘图、坐标变换与 masked 散点防撞误判；3D `note_box` 改用 `text2D`；优化美元符处理以保留 ASCII `\$` 且拦截跨行未闭合公式；`save_svg` 局部强制文字转曲并通过 `finally` 关图；`wrap_image_html` 对外部 SVG 改用 `data:image/svg+xml;base64` 阻断内联脚本执行并转义文件名；
+  - `check_notes.py`：状态机重写 `_strip_code` 修复长围栏/列表围栏/缩进代码伪引用及伪标题误报；阻止 `../`、盘符/冒号/空字节与外指软链入库；校验真正 `<svg>` XML 根节点并兼容 UTF-8 BOM；
+  - `check_update.py`：收紧 SemVer 校验拒前导零与空段；清理损坏/非有限/异常未来缓存时间戳（含时钟抖动容差）；关闭 `HTTPError` 并补齐 `http.client.HTTPException` 降级；tar 解压仅允许普通文件与目录并拦截 `\` / `:`，同步与回滚均防软链覆盖并连带保护 `local_config.json` 与 `study-feedback`；
+  - `scripts/lint_study.py`：纳入 `uv.lock` 隐私路径扫描，修复正则对中文紧邻、前缀白名单与 URL 后紧接命令的边界漏检，修复缓存冒烟测试的未来时间戳硬编码并禁止 `-O` 优化模式静默跳过断言。
+
 ## [0.7.2] - 2026-12-03
 
 ### Changed

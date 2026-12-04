@@ -7,13 +7,13 @@
 ## 一、原图搬运与临时落点
 
 - **原件已有清晰图示**：原件现成清晰图优先直接复制或干净裁取至系统临时目录（不改动原件）；不宜直用或需合并多图补标关键关系时，改用 `plot_helper.py` 绘制 `.svg`。
-- **临时落点与图内底线**：伴读期间，新画 `.svg` 及复制或裁取的原图一律按 `第XX课_图名.<后缀>` 先存系统临时目录，不提前写入工作区。标注清晰不压线，单图配色克制，同课多图同一量固定同色，图内正负号与字母跟正文算式一致。
+- **临时落点与图内底线**：伴读期间，新画 `.svg` 及复制或裁取的原图一律按 `<课题或单元短名>_第XX课_图名.<后缀>` 先存系统临时目录，不提前写入工作区。标注清晰不压线，单图配色克制，同课多图同一量固定同色，图内正负号与字母跟正文算式一致。
 
 ---
 
 ## 二、Python 绘图施工清单（`plot_helper.py`）
 
-1. **接口查阅与构图**：常规先看 `scripts/plot_helper.py` 顶部速查接口（排查报错时可定点查源码，伴学期间不改公共脚本）；按内容自由选用内置原语（如 `new_diagram / draw_box / flow_arrow`）或返回的原生 `fig, ax` 构图，框图简明清晰，不超前塞入未讲概念。
+1. **接口查阅与构图**：常规先看 `<本技能目录>/scripts/plot_helper.py` 顶部速查接口（排查报错时可定点查源码，伴学期间不改公共脚本）；按内容自由选用内置原语（如 `new_diagram / draw_box / flow_arrow`）或返回的原生 `fig, ax` 构图，框图简明清晰，不超前塞入未讲概念。
 2. **脚本算准真值与自检**：绘图临时 `.py` 写进会话 `scratch/` 临时区或系统临时目录（不在工作区留脚本，直接 `import plot_helper as ph`；输出 `.svg` 用 `tempfile.gettempdir()` 存系统临时目录）。数值曲线与几何矢量图由原式算出坐标、方向和特征点，并对关键正负、几何关系或极值特征点加 `assert` 自检，不凭心算手填方向或区域标签。
 3. **运行导出图形**：用 `uv run --project "<本技能目录>/scripts" "<临时脚本路径>"` 导出精简 `.svg`（需微件展示时传 `html_path` 参数写入透明底网页；原图用 `uv run --project "<本技能目录>/scripts" "<本技能目录>/scripts/plot_helper.py" --wrap-html "<原图路径>" "<网页路径>"` 打包），缺 `uv` 时提示用户先装环境。
 4. **碰撞复核与按需看图**：常规图无告警通过时免读图以省开销；若终端打印 `[plot_helper 自检提示]`，或复杂构图需核实遮挡与穿线时，可传 `preview_png` 导出预览图视觉复核修准；若反复受阻难以排净，及时改拆简图、换数表或交用户定夺。
@@ -22,5 +22,5 @@
 
 ## 三、跨宿主内联展示
 
-1. **微件内联展示**：宿主支持 `<Artifact Directory>` 与 `<agent-embed>` 内联微件时，必须走内联微件展示，不贴本地 `file:///` 链接替代。先用宿主文件创建工具建 `<Artifact Directory>/第XX课_图名.html` 空文件并设 `ArtifactMetadata: { UserFacing: true, RequestFeedback: false }`，再经上节命令写入透明底网页，用 `<agent-embed src="file:///<artifact_path>/第XX课_图名.html"></agent-embed>` 展示；放弃配图时清理未用空网页。
-2. **无微件回退**：其余宿主回退标准 Markdown 图片引用 `` `![图注](路径)` ``。
+1. **微件内联展示**：宿主支持 `<Artifact Directory>` 与 `<agent-embed>` 内联微件时，必须走内联微件展示，不贴本地 `file:///` 链接替代。先用宿主文件创建工具建 `<Artifact Directory>/<课题或单元短名>_第XX课_图名.html` 空文件并设 `ArtifactMetadata: { UserFacing: true, RequestFeedback: false }`，再经上节命令写入透明底网页，用 `<agent-embed src="file:///<artifact_path>/<课题或单元短名>_第XX课_图名.html"></agent-embed>` 展示；放弃配图时清理未用空网页。
+2. **无微件回退**：其余宿主回退标准 Markdown 图片引用 `` `![图注](路径)` ``；若终端宿主无法渲染本地图片或 Mermaid，则给出生成文件路径并用正文交代关键关系。

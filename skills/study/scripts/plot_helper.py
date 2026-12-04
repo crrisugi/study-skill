@@ -19,7 +19,7 @@ r"""study 伴学绘图底座与高频图元库（已装入 scripts 项目环境�
 提示：上下标一律用 $...$（勿敲裸上下标如 N₂ 或 10⁻⁸），中文放 $...$ 外（环境变量或金额字面量写 \$HOME / \$100），不用 \begin{...}（分块阵用矩形分格），含公式无需加粗。
 """
 from __future__ import annotations
-import argparse, atexit, base64, importlib.util, io, mimetypes, pathlib, re, sys
+import argparse, atexit, base64, html, importlib.util, io, mimetypes, pathlib, re, sys
 import matplotlib
 matplotlib.use("Agg")
 from matplotlib import cycler, patches
@@ -286,12 +286,16 @@ def _sample_lines_display(ax, step_px: float = 3.0) -> np.ndarray:
         xy = np.asarray(ln.get_xydata(), dtype=float)
         if xy.ndim != 2 or xy.shape[0] == 0:
             continue
-        dp = ax.transData.transform(xy)
-        dp = dp[np.isfinite(dp).all(axis=1)]
-        if dp.shape[0] == 0:
+        dp = ln.get_transform().transform(xy)
+        finite = np.isfinite(dp).all(axis=1)
+        if not finite.any():
             continue
-        pts.append(dp)
+        pts.append(dp[finite])
+        if ln.get_linestyle() in {"None", ""}:
+            continue
         for i in range(dp.shape[0] - 1):
+            if not (finite[i] and finite[i + 1]):
+                continue
             d = float(np.hypot(dp[i + 1, 0] - dp[i, 0], dp[i + 1, 1] - dp[i, 1]))
             if d > step_px:
                 n = min(80, int(np.ceil(d / step_px)))
@@ -305,7 +309,7 @@ def _collect_scatter_display(ax) -> np.ndarray:
     for col in ax.collections:
         if not _is_visible_artist(col) or not hasattr(col, "get_offsets"):
             continue
-        offs = np.asarray(col.get_offsets(), dtype=float)
+        offs = np.ma.asarray(col.get_offsets(), dtype=float).filled(np.nan)
         if offs.ndim != 2 or offs.shape[0] == 0:
             continue
         dp = col.get_offset_transform().transform(offs)
@@ -507,7 +511,7 @@ def note_box(ax, text: str, loc: str = "auto", color: str = "#334155"):
     if loc != "auto" and loc not in _CORNER_MAP:
         raise ValueError(f"Unsupported loc={loc!r}; choose 'auto' or one of {tuple(_CORNER_MAP)}")
     cx, cy, ha, va = _CORNER_MAP["upper right" if loc == "auto" else loc]
-    t = ax.text(
+    t = (ax.text2D if hasattr(ax, "zaxis") else ax.text)(
         cx, cy, text, transform=ax.transAxes, ha=ha, va=va, color=color, fontsize=8.8, zorder=6,
         bbox=dict(boxstyle="round,pad=0.35", facecolor="#F8FAFC", edgecolor="#CBD5E1", lw=0.9, alpha=0.93),
     )
@@ -652,6 +656,7 @@ _LITERAL_DOLLAR_TOKEN_RE = re.compile(r"(?<!\\)\$(?=(?:[0-9]+(?:\.[0-9]+)?|[A-Z]
 
 
 def _has_clean_math_pairs(s: str) -> bool:
+    s = s.replace(r"\$", "")
     n_dollar = s.count("$")
     if n_dollar == 0:
         return True
@@ -665,17 +670,24 @@ def _check_texts_and_sanitize(fig) -> None:
         txt = t.get_text()
         if not txt:
             continue
-        sanitized = txt.replace(r"\$", "＄")
+        sanitized = txt
         if not _has_clean_math_pairs(sanitized):
-            sanitized = _LITERAL_DOLLAR_TOKEN_RE.sub("＄", sanitized)
+            pairs = [m.span() for m in re.finditer(r"(?<!\\)\$(?![\s$])(?:\\\$|[^$\n])+(?:(?<![\s\\])\$|(?<!\\)\$(?![A-Za-z0-9]))", sanitized)
+                     if not re.search(r"[\u4e00-\u9fff]", m.group())]
+            sanitized = _LITERAL_DOLLAR_TOKEN_RE.sub(
+                lambda m: m.group() if any(lo <= m.start() < hi for lo, hi in pairs) else r"\$", sanitized)
         if sanitized != txt:
             txt = sanitized
             t.set_text(txt)
+        txt = txt.replace(r"\$", "")
         if txt.count("$") % 2 == 1:
             plt.close(fig)
             raise ValueError(f"图内存在未闭合的单侧 '$' 符号：{txt!r}（公式请成对写 $...$，字面量美元符写 \\$）")
         for m_math in re.finditer(r"\$([^$]*)\$", txt):
             inner = m_math.group(1)
+            if "\n" in inner:
+                plt.close(fig)
+                raise ValueError("$...$ 公式不能跨行，请逐行闭合美元符")
             if re.search(r"\\begin\s*\{", inner):
                 plt.close(fig)
                 raise ValueError("Matplotlib mathtext 不支持 \\begin{...} 环境，分块矩阵或分段式请改用矩形框分格或分行 $...$ 绘制")
@@ -693,25 +705,28 @@ def _check_texts_and_sanitize(fig) -> None:
 
 
 def save_svg(fig, svg_path: str | pathlib.Path | None = None, html_path: str | pathlib.Path | None = None, preview_png: str | pathlib.Path | None = None) -> str:
-    _check_texts_and_sanitize(fig)
-    fig.canvas.draw()
-    _resolve_flow_arrows(fig)
-    _resolve_auto_notes(fig)
-    _resolve_auto_annotations(fig)
-    fig.canvas.draw()
+    try:
+        _check_texts_and_sanitize(fig)
+        fig.canvas.draw()
+        _resolve_flow_arrows(fig)
+        _resolve_auto_notes(fig)
+        _resolve_auto_annotations(fig)
+        fig.canvas.draw()
 
-    audit_issues = _audit_figure(fig)
-    if audit_issues:
-        print("[plot_helper 自检提示] " + "；".join(audit_issues), file=sys.stderr)
+        audit_issues = _audit_figure(fig)
+        if audit_issues:
+            print("[plot_helper 自检提示] " + "；".join(audit_issues), file=sys.stderr)
 
-    if preview_png is not None:
-        png_out = pathlib.Path(preview_png)
-        png_out.parent.mkdir(parents=True, exist_ok=True)
-        fig.savefig(png_out, format="png", dpi=150, bbox_inches="tight", pad_inches=0.08)
+        if preview_png is not None:
+            png_out = pathlib.Path(preview_png)
+            png_out.parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(png_out, format="png", dpi=150, bbox_inches="tight", pad_inches=0.08)
 
-    buf = io.StringIO()
-    fig.savefig(buf, format="svg", bbox_inches="tight", pad_inches=0.08)
-    plt.close(fig)
+        buf = io.StringIO()
+        with matplotlib.rc_context({"svg.fonttype": "path"}):
+            fig.savefig(buf, format="svg", bbox_inches="tight", pad_inches=0.08)
+    finally:
+        plt.close(fig)
     raw = buf.getvalue()
     if any("\ue000" <= ch <= "\uf8ff" for ch in raw) or ("<text" in raw and "STIXNonUnicode" in raw):
         raise ValueError("SVG contains unoutlined PUA/STIX text glyphs; keep svg.fonttype='path' or use plain letters")
@@ -744,16 +759,9 @@ def wrap_image_html(img_path: str | pathlib.Path, html_path: str | pathlib.Path)
         raise FileNotFoundError(f"原图文件不存在或为空: {src}")
     dst.parent.mkdir(parents=True, exist_ok=True)
     ext = src.suffix.lower()
-    if ext == ".svg":
-        svg_raw = src.read_text(encoding="utf-8")
-        idx = svg_raw.find("<svg")
-        body = svg_raw[idx:].strip() if idx >= 0 else svg_raw.strip()
-        if "style=" not in body[:120]:
-            body = re.sub(r"<svg\b", '<svg style="width:100%; height:auto; max-height:420px; display:block; margin:0 auto;"', body, count=1)
-    else:
-        mime = mimetypes.guess_type(src.name)[0] or f"image/{ext.lstrip('.') or 'png'}"
-        b64 = base64.b64encode(src.read_bytes()).decode("ascii")
-        body = f'<img src="data:{mime};base64,{b64}" style="max-width:100%; max-height:420px; display:block; margin:0 auto; border-radius:6px;" alt="{src.stem}"/>'
+    mime = "image/svg+xml" if ext == ".svg" else (mimetypes.guess_type(src.name)[0] or "application/octet-stream")
+    b64 = base64.b64encode(src.read_bytes()).decode("ascii")
+    body = f'<img src="data:{mime};base64,{b64}" style="max-width:100%; max-height:420px; display:block; margin:0 auto; border-radius:6px;" alt="{html.escape(src.stem, quote=True)}"/>'
     html_str = (
         '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
         '<body style="margin:0;padding:8px;background:transparent;">\n'
