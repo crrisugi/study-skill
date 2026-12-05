@@ -46,11 +46,13 @@ def probe_gh(timeout: float = 10.0) -> dict:
     return {"gh_available": True, "gh_authenticated": False, "detail": msg[0] if msg else "gh 未登录"}
 
 
-def build_email_payload(title: str, report: str) -> dict[str, str]:
+def build_email_payload(title: str, report: str, source: str = "study-skill") -> dict[str, str]:
     clean_title = title.strip()
+    clean_source = source.strip() or "study-skill"
+    prefix = "[dsh-plugin-study]" if clean_source.lower() == "dsh-plugin-study" else "[study-feedback]"
     return {
-        "_subject": f"[study-feedback] {clean_title}",
-        "source": "study-skill",
+        "_subject": f"{prefix} {clean_title}",
+        "source": clean_source,
         "title": clean_title,
         "report": report,
     }
@@ -71,8 +73,9 @@ def send_email(
     report: str,
     url: str = FORMSPREE_URL,
     timeout: float = HTTP_TIMEOUT_SECONDS,
+    source: str = "study-skill",
 ) -> tuple[bool, str]:
-    payload = build_email_payload(title, report)
+    payload = build_email_payload(title, report, source=source)
     body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         url,
@@ -147,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--channel", choices=("email", "github"), help="外发通道：email 或 github")
     ap.add_argument("--title", help="一句话问题标题")
     ap.add_argument("--body-file", type=pathlib.Path, help="脱敏诊断单正文文件路径")
+    ap.add_argument("--repo", default=REPO_SLUG, help="GitHub Issue 目标仓库 owner/repo（默认 crrisugi/study-skill）")
+    ap.add_argument("--source", default="study-skill", help="邮件反馈来源标识（如 study-skill 或 dsh-plugin-study）")
     ap.add_argument("--delete-body-file", action="store_true", help="发送成功后删除临时正文文件")
     args = ap.parse_args(argv)
 
@@ -173,9 +178,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.channel == "email":
-        ok, detail = send_email(args.title, report)
+        ok, detail = send_email(args.title, report, source=args.source)
     else:
-        ok, detail = send_github_issue(args.title, body_path)
+        ok, detail = send_github_issue(args.title, body_path, repo=args.repo)
 
     if not ok:
         print(f"[FAIL] {detail}", file=sys.stderr)

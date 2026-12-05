@@ -139,29 +139,16 @@ def check_docs_and_assets() -> list[str]:
 
     raw_user = os.environ.get("USERNAME") or os.environ.get("USER") or os.environ.get("LOGNAME") or ""
     username = "" if raw_user.lower() in CI_DEFAULT_USERS else raw_user
-    public_files = [
-        STUDY_MD,
-        STUDY_VERSION,
-        FEEDBACK_MD,
-        *wf_files,
-        PLOT_HELPER,
-        CHECK_NOTES,
-        CHECK_UPDATE,
-        SCRIPTS_DIR / "pyproject.toml",
-        SCRIPTS_DIR / "uv.lock",
-        REPO_ROOT / "scripts" / "lint_study.py",
-        SUBMIT_FEEDBACK,
-        STUDY_DIR / ".gitignore",
-        FEEDBACK_DIR / ".gitignore",
-    ]
-    if REPO_ROOT and REPO_ROOT.exists():
-        for root_doc in ("README.md", "LICENSE", "CHANGELOG.md", "VERSION", ".gitignore", ".gitattributes"):
-            p = REPO_ROOT / root_doc
-            if p.exists():
-                public_files.append(p)
-        gh_dir = REPO_ROOT / ".github"
-        if gh_dir.exists():
-            public_files.extend(sorted(p for p in gh_dir.rglob("*") if p.is_file()))
+    skip_dirs = {".git", ".venv", "__pycache__", "node_modules", "evals"}
+    text_exts = {".md", ".py", ".toml", ".lock", ".json", ".yml", ".yaml", ".txt", ".gitignore", ".gitattributes"}
+    public_files: list[pathlib.Path] = []
+    for p in sorted(REPO_ROOT.rglob("*")):
+        if not p.is_file() or any(part in skip_dirs for part in p.parts):
+            continue
+        if p.name == "local_config.json" or p.suffix in {".pyc", ".pyo"}:
+            continue
+        if p.suffix.lower() in text_exts or p.name in {"VERSION", "LICENSE", ".gitignore", ".gitattributes"}:
+            public_files.append(p)
 
     priv_re = re.compile(
         r"(?:[A-Za-z]:(?:[/\\]|\\\\)(?:Users|DESKTOP)(?:[/\\]|\\\\)|/(?:Users|home)/[^/\s\"'`<>|]+)",
@@ -174,9 +161,10 @@ def check_docs_and_assets() -> list[str]:
         else:
             user_re = re.compile(re.escape(username))
     for pf in public_files:
-        if not pf.exists():
+        try:
+            raw = pf.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
             continue
-        raw = pf.read_text(encoding="utf-8")
         if (user_re and user_re.search(raw)) or priv_re.search(raw):
             errs.append(f"公开文件含本地私人路径或用户名残留: {pf.relative_to(base_dir)}")
 
@@ -226,6 +214,12 @@ def smoke_test_plot() -> list[str]:
             "assert '<path' in s1 and '<text' not in s1 and len(s1.encode('utf-8')) < 65000\n"
             f"assert '<svg' in pathlib.Path({out_html.as_posix()!r}).read_text(encoding='utf-8')\n"
             f"assert pathlib.Path({out_png.as_posix()!r}).stat().st_size > 1000\n"
+            "fig_neg, ax_neg = ph.new_fig()\n"
+            "im_neg = ph.heatmap(ax_neg, [[-10.0, -5.0, -1.0]], vcenter_zero=False)\n"
+            "assert im_neg.norm.vmin == -10.0 and im_neg.norm.vmax == -1.0\n"
+            "neg_colors = {t.get_text(): t.get_color() for t in ax_neg.texts}\n"
+            "assert neg_colors['-10'] == '#0F172A' and neg_colors['-1'] == 'white', neg_colors\n"
+            "ph.save_svg(fig_neg)\n"
             "fig_b, ax_b = ph.new_fig()\n"
             "tt = ax_b.set_title('系数 $a_1$', weight='bold')\n"
             "ph.save_svg(fig_b)\n"
@@ -712,6 +706,38 @@ def smoke_test_update_checker() -> list[str]:
     return []
 
 
+def run_repo_unit_tests() -> list[str]:
+    tests_dir = REPO_ROOT / "tests"
+    if not tests_dir.is_dir() or not any(tests_dir.glob("test_*.py")):
+        return ["缺失仓库级回归单测目录 tests/test_*.py"]
+    with tempfile.TemporaryDirectory() as tmp:
+        env = os.environ.copy()
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+        env["STUDY_NO_UPDATE_CHECK"] = "1"
+        env["PYTHONPATH"] = str(SCRIPTS_DIR)
+        if not (SCRIPTS_DIR / ".venv").exists():
+            env["UV_PROJECT_ENVIRONMENT"] = str(pathlib.Path(tmp) / "venv")
+        try:
+            proc = subprocess.run(
+                ["uv", "run", "--project", str(SCRIPTS_DIR), "python", "-m", "unittest", "discover", "-s", str(tests_dir)],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=180,
+            )
+        except FileNotFoundError:
+            return ["未检测到 uv 命令，无法运行仓库级回归单测"]
+        except subprocess.TimeoutExpired:
+            return ["仓库级回归单测超时 (>180s)"]
+        if proc.returncode != 0:
+            return [f"仓库级回归单测未通过:\n{proc.stderr or proc.stdout}"]
+    return []
+
+
 def main() -> None:
     if not __debug__:
         raise SystemExit("[FAIL] 禁止在 Python 优化模式 (-O / PYTHONOPTIMIZE) 下运行门禁，防止断言静默失效")
@@ -725,6 +751,7 @@ def main() -> None:
         + smoke_test_check_notes()
         + smoke_test_submit_feedback()
         + smoke_test_update_checker()
+        + run_repo_unit_tests()
     )
     if args.dist_check:
         errors.extend(check_dist_isolation())

@@ -248,13 +248,23 @@ def heatmap(ax, data, mask=None, fmt: str = ".2g", vcenter_zero: bool = True, cm
     arr = np.asarray(data, dtype=float)
     auto_mask = ~np.isfinite(arr)
     mask_arr = auto_mask if mask is None else (np.asarray(mask, dtype=bool) | auto_mask)
-    safe = np.where(mask_arr, 0.0, arr)
     valid = arr[~mask_arr]
     vmax_abs = float(np.max(np.abs(valid))) if valid.size and np.max(np.abs(valid)) > 0 else 1.0
     if vcenter_zero and valid.size and (np.min(valid) < 0):
+        safe = np.where(mask_arr, 0.0, arr)
         im = ax.imshow(safe, cmap=cmap or BWR_CMAP, norm=TwoSlopeNorm(0.0, vmin=-vmax_abs, vmax=vmax_abs), aspect="equal")
     else:
-        im = ax.imshow(safe, cmap=cmap or SEQ_CMAP, vmin=0.0, vmax=vmax_abs, aspect="equal")
+        if not valid.size:
+            vmin_val, vmax_val = 0.0, 1.0
+        elif float(np.min(valid)) >= 0.0:
+            vmin_val = 0.0
+            vmax_val = float(np.max(valid)) if float(np.max(valid)) > 0.0 else 1.0
+        else:
+            vmin_val, vmax_val = float(np.min(valid)), float(np.max(valid))
+            if vmax_val <= vmin_val:
+                vmin_val, vmax_val = vmin_val - 0.5, vmax_val + 0.5
+        safe = np.where(mask_arr, vmin_val, arr)
+        im = ax.imshow(safe, cmap=cmap or SEQ_CMAP, vmin=vmin_val, vmax=vmax_val, aspect="equal")
     ax.grid(False)
     ax.margins(0.0)
     nrows, ncols = arr.shape
@@ -265,7 +275,9 @@ def heatmap(ax, data, mask=None, fmt: str = ".2g", vcenter_zero: bool = True, cm
                 t = ax.text(c, r, "-∞" if np.isneginf(arr[r, c]) else "MASK", ha="center", va="center", color="#475569", fontsize=8.5)
                 t._study_cell_text = True
         elif nrows * ncols <= 36:
-            txt_c = "white" if abs(arr[r, c]) > 0.62 * vmax_abs else "#0F172A"
+            rgba = im.cmap(im.norm(float(arr[r, c])))
+            lum = 0.2126 * float(rgba[0]) + 0.7152 * float(rgba[1]) + 0.0722 * float(rgba[2])
+            txt_c = "white" if lum < 0.52 else "#0F172A"
             t = ax.text(c, r, format(arr[r, c], fmt), ha="center", va="center", color=txt_c, fontsize=9.5)
             t._study_cell_text = True
     return im

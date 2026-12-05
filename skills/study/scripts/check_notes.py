@@ -2,13 +2,14 @@
 
 用法：
   python check_notes.py "<单张笔记.md路径>"
-  python check_notes.py "<笔记目录路径>"
+  python check_notes.py "<笔记目录路径>" [--expect-cards "01,03"] [--temp-dir "<临时图目录>"] [--json]
 """
 from __future__ import annotations
 
 import argparse
 import atexit
 import importlib.util
+import json
 import pathlib
 import re
 import shutil
@@ -19,7 +20,7 @@ import xml.etree.ElementTree as ET
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 if hasattr(sys.stderr, "reconfigure"):
-    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 _BLOCK_START_RE = re.compile(r"^(?:#{1,6}(?:\s|$)|(?:-{3,}|\*{3,}|_{3,})(?:\s|$)|\|)")
 _FENCE_OPEN_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
@@ -27,7 +28,7 @@ _LIST_MARKER_RE = re.compile(r"^([ ]*)((?:[-*+]|\d{1,9}[.)])[ ]+)")
 _INLINE_OR_DISPLAY_MATH_RE = re.compile(r"(?<!\\)\$\$|(?<!\\)\$[^$\n]+(?<!\\)\$")
 _INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)")
 _EMBED_TAG_RE = re.compile(r"<agent-embed\b", re.I)
-_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\n]*)\)")
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\((<[^>\n]*>|(?:[^()\n]|\([^()\n]*\))*)\)")
 _ABS_TARGET_RE = re.compile(r"^(?:file:|https?://|[A-Za-z]:|[/\\])", re.I)
 _UNSAVED_TAG_RE = re.compile(r"\s*[（(]\s*未落盘\s*[）)]")
 _CARD_ID_BODY = r"[0-9]+(?:\.[1-9][0-9]*)?_0\.[1-9][0-9]*|[0-9]+(?:\.[1-9][0-9]*)?"
@@ -107,6 +108,21 @@ def _normalize_card_id(raw_id: str) -> str:
     return _parse_card_id(raw_id)[0]
 
 
+def _normalize_expect_spec(spec: str) -> str:
+    s = re.sub(r"\.md$", "", spec.strip(), flags=re.I).strip()
+    if not s:
+        return ""
+    if m := _CARD_FILE_RE.match(s):
+        return _normalize_card_id(m.group(1))
+    m_lbl = re.match(
+        rf"^(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课)|卡\s*)({_CARD_ID_BODY})(?:\s*课)?$",
+        s,
+    )
+    if m_lbl:
+        return _normalize_card_id(m_lbl.group(1))
+    return _normalize_card_id(s)
+
+
 def _card_sort_key(raw_id: str) -> tuple[int, int, int, int]:
     return _parse_card_id(raw_id)[1]
 
@@ -169,7 +185,7 @@ def _find_indented_math_lines(raw: str) -> list[tuple[int, int]]:
             continue
 
         m_list = _LIST_MARKER_RE.match(expanded)
-        rel = expanded[m_list.end() if m_list else active_indent:]
+        rel = expanded[m_list.end() if m_list else active_indent :]
         if m_fence := _FENCE_OPEN_RE.match(rel):
             marker = m_fence.group(1)
             rest_fence = rel[m_fence.end() :]
@@ -207,7 +223,21 @@ def _find_indented_math_lines(raw: str) -> list[tuple[int, int]]:
     return hits
 
 
-def _try_stage_from_temp(asset_path: pathlib.Path, root_dir: pathlib.Path, temp_dir: pathlib.Path | None = None) -> bool:
+def _iter_temp_dirs(
+    temp_dir: pathlib.Path | list[pathlib.Path] | tuple[pathlib.Path, ...] | None,
+) -> list[pathlib.Path]:
+    if temp_dir is None:
+        return [pathlib.Path(tempfile.gettempdir())]
+    if isinstance(temp_dir, pathlib.Path):
+        return [temp_dir]
+    return [pathlib.Path(p) for p in temp_dir]
+
+
+def _try_stage_from_temp(
+    asset_path: pathlib.Path,
+    root_dir: pathlib.Path,
+    temp_dir: pathlib.Path | list[pathlib.Path] | tuple[pathlib.Path, ...] | None = None,
+) -> bool:
     assets_root = (root_dir / "assets").resolve()
     asset_path = asset_path.resolve()
     try:
@@ -217,18 +247,25 @@ def _try_stage_from_temp(asset_path: pathlib.Path, root_dir: pathlib.Path, temp_
         return False
     if asset_path.suffix.lower() not in _IMAGE_EXTS:
         return False
-    src_dir = (temp_dir or pathlib.Path(tempfile.gettempdir())).resolve()
-    cand = src_dir / asset_path.name
-    if cand.is_symlink() or cand.resolve().parent != src_dir or not cand.is_file() or cand.stat().st_size == 0:
-        return False
-    if cand.resolve() == asset_path:
+    for raw_src in _iter_temp_dirs(temp_dir):
+        if not raw_src.exists():
+            continue
+        src_dir = raw_src.resolve()
+        cand = src_dir / asset_path.name
+        if cand.is_symlink() or cand.resolve().parent != src_dir or not cand.is_file() or cand.stat().st_size == 0:
+            continue
+        if cand.resolve() == asset_path:
+            return True
+        asset_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(cand, asset_path)
         return True
-    asset_path.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(cand, asset_path)
-    return True
+    return False
 
 
-def check_note_file(md_path: pathlib.Path, temp_dir: pathlib.Path | None = None) -> tuple[list[str], set[pathlib.Path]]:
+def check_note_file(
+    md_path: pathlib.Path,
+    temp_dir: pathlib.Path | list[pathlib.Path] | tuple[pathlib.Path, ...] | None = None,
+) -> tuple[list[str], set[pathlib.Path]]:
     errors: list[str] = []
     referenced: set[pathlib.Path] = set()
     try:
@@ -382,7 +419,11 @@ def _sync_blueprint_saved_tags(blueprint_path: pathlib.Path, archived_ids: set[s
     return cleared
 
 
-def check_notes_dir(dir_path: pathlib.Path, temp_dir: pathlib.Path | None = None) -> tuple[list[str], list[str], dict]:
+def check_notes_dir(
+    dir_path: pathlib.Path,
+    temp_dir: pathlib.Path | list[pathlib.Path] | tuple[pathlib.Path, ...] | None = None,
+    expect_cards: list[str] | tuple[str, ...] | set[str] | None = None,
+) -> tuple[list[str], list[str], dict]:
     errors: list[str] = []
     warnings: list[str] = []
     md_files = sorted(p for p in dir_path.glob("*.md") if p.is_file())
@@ -418,13 +459,30 @@ def check_notes_dir(dir_path: pathlib.Path, temp_dir: pathlib.Path | None = None
     planned_ids = _parse_blueprint_cards(blueprint) if blueprint.is_file() else []
     skipped_ids = _parse_skipped_cards(blueprint) if blueprint.is_file() else set()
     unstudied_ids, uses_lesson = _parse_unstudied_cards(blueprint) if blueprint.is_file() else (set(), False)
+    if not uses_lesson and any(p.stem.startswith("第") for p in disk_cards.values()):
+        uses_lesson = True
+
+    expected_list: list[str] = []
+    if expect_cards is not None:
+        for raw_item in expect_cards:
+            for part in str(raw_item).split(","):
+                norm = _normalize_expect_spec(part)
+                if norm and norm not in expected_list:
+                    expected_list.append(norm)
 
     missing_cards: list[str] = []
-    for cid in planned_ids:
-        if cid not in disk_cards and cid not in skipped_ids and cid not in unstudied_ids:
-            missing_cards.append(cid)
-            label = f"第 {cid} 课" if uses_lesson else f"卡 {cid}"
-            warnings.append(f"蓝图计划项 {label} 尚未落盘")
+    if expect_cards is not None:
+        for cid in expected_list:
+            if cid not in disk_cards:
+                missing_cards.append(cid)
+                label = f"第 {cid} 课" if uses_lesson else f"卡 {cid}"
+                errors.append(f"承诺导出的讲义 {label} 尚未落盘")
+    else:
+        for cid in planned_ids:
+            if cid not in disk_cards and cid not in skipped_ids and cid not in unstudied_ids:
+                missing_cards.append(cid)
+                label = f"第 {cid} 课" if uses_lesson else f"卡 {cid}"
+                warnings.append(f"蓝图计划项 {label} 尚未落盘")
 
     latest_card = (
         sorted(disk_cards.items(), key=lambda kv: (_card_sort_key(kv[0]), kv[1].name))[-1][1].name
@@ -442,6 +500,7 @@ def check_notes_dir(dir_path: pathlib.Path, temp_dir: pathlib.Path | None = None
         "skipped_count": skipped_count,
         "latest_card": latest_card,
         "planned_count": len(planned_ids),
+        "expected_count": len(expected_list) if expect_cards is not None else None,
         "missing_cards": missing_cards,
         "referenced_asset_count": len(all_refs),
         "orphan_asset_count": len(orphans),
@@ -452,27 +511,58 @@ def check_notes_dir(dir_path: pathlib.Path, temp_dir: pathlib.Path | None = None
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="伴学落盘笔记自动入库配图、蓝图状态同步与体检工具")
     ap.add_argument("target", type=pathlib.Path, help="待检查的单张笔记 .md 文件或笔记目录路径")
-    ap.add_argument("--temp-dir", type=pathlib.Path, default=None, help="可选指定临时配图源目录（默认取系统临时目录）")
+    ap.add_argument("--temp-dir", type=pathlib.Path, action="append", default=None, help="可选指定临时配图源目录（可多次指定，默认取系统临时目录）")
+    ap.add_argument("--expect-cards", action="append", default=None, help="显式指定本次承诺导出的课次列表（逗号分隔或重复传参；缺失按错误返回非零码）")
+    ap.add_argument("--json", action="store_true", help="以结构化 JSON 输出体检结果")
     args = ap.parse_args(argv)
     target = args.target
 
     if not target.exists():
-        print(f"[FAIL] 目标不存在: {target}", file=sys.stderr)
+        msg = f"目标不存在: {target}"
+        if args.json:
+            print(json.dumps({"ok": False, "errors": [msg], "warnings": [], "summary": {}}, ensure_ascii=False))
+        else:
+            print(f"[FAIL] {msg}", file=sys.stderr)
         return 1
 
     if target.is_file():
         errors, refs = check_note_file(target, temp_dir=args.temp_dir)
+        if not errors and (cm := _CARD_FILE_RE.match(target.stem)):
+            cid, _ = _parse_card_id(cm.group(1))
+            _sync_blueprint_saved_tags(target.parent / "00_伴学脉络蓝图.md", {cid})
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "ok": not errors,
+                        "errors": errors,
+                        "warnings": [],
+                        "summary": {"file": target.name, "referenced_asset_count": len(refs)},
+                    },
+                    ensure_ascii=False,
+                )
+            )
+            return 0 if not errors else 1
         if errors:
             print("[FAIL] 笔记单卡体检未通过:\n- " + "\n- ".join(errors), file=sys.stderr)
             return 1
-        if cm := _CARD_FILE_RE.match(target.stem):
-            cid, _ = _parse_card_id(cm.group(1))
-            _sync_blueprint_saved_tags(target.parent / "00_伴学脉络蓝图.md", {cid})
         print(f"[PASS] 单篇讲义体检通过: {target.name}（引用配图 {len(refs)} 张）")
         return 0
 
     if target.is_dir():
-        errors, warnings, summary = check_notes_dir(target, temp_dir=args.temp_dir)
+        errors, warnings, summary = check_notes_dir(
+            target,
+            temp_dir=args.temp_dir,
+            expect_cards=args.expect_cards,
+        )
+        if args.json:
+            print(
+                json.dumps(
+                    {"ok": not errors, "errors": errors, "warnings": warnings, "summary": summary},
+                    ensure_ascii=False,
+                )
+            )
+            return 0 if not errors else 1
         if warnings:
             print("[WARN] 目录核对提醒:\n- " + "\n- ".join(warnings))
         if errors:
@@ -487,7 +577,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
 
-    print(f"[FAIL] 不支持的目标类型: {target}", file=sys.stderr)
+    msg = f"不支持的目标类型: {target}"
+    if args.json:
+        print(json.dumps({"ok": False, "errors": [msg], "warnings": [], "summary": {}}, ensure_ascii=False))
+    else:
+        print(f"[FAIL] {msg}", file=sys.stderr)
     return 1
 
 

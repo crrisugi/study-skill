@@ -2,6 +2,22 @@
 
 All notable changes to `study-skill` will be documented in this file.
 
+## [0.7.4] - 2026-12-05
+
+### Changed
+- **证据护栏并入主干与边界口径收齐（`skills/study/SKILL.md` 维持 `37` 行 / `3,056` 字，零增行）**：
+  - **四项证据与安全护栏合入**：将同源伴学实践验证的证据边界并入主干——区分“已讲过”与“已答对”（跳过检测的课次不计入已验实底座）；推进受阻时先自查讲解是否缺步、跳步或同轮负荷过重，再诊断学习者错因；`by the way` 盲区追问明确单纯“不会 / 不确定”属起点摸底范畴、不入本地 `friction_pool.md`；提示词排障严禁在会话调整中放宽事实核查、外部访问鉴权或本地隐私隔离；
+  - **点名旧课轻量温习入口与 `ADR-02` 对齐**：在开局与续接入口补入“或重温用户点名的已结课题时”按需读取对应蓝图与讲义轻量复盘（跨独立新课题仍严禁读取已封存旧蓝图）；清理 `README.md` 中残留的单点小问题豁免表述，并在 `workflows/plotting.md` 说明三维坐标系曲线/散点跳过二维像素防撞审计、在 `workflows/archiving.md` 补入部分核心课导出 `--expect-cards` 参数说明。
+- **反馈脚本支持双仓同源路由（`skills/study-feedback/`）**：
+  - `scripts/submit_feedback.py` 新增 `--repo` 与 `--source` 参数，统一承接主技能仓与衍生插件仓的 GitHub Issue / 匿名邮箱提报链路。
+
+### Fixed
+- **确定性脚本精度与边界加固（`plot_helper.py`、`check_notes.py`、`check_update.py`、`lint_study.py`）**：
+  - `plot_helper.py`：修复 `heatmap(..., vcenter_zero=False)` 将合法负值下限截断为 `0.0` 的失真问题，并将格内数值反色判据改为按实际映射 RGBA 相对亮度（`lum < 0.52` 用白字，否则深色字），彻底消除浅色格白底白字盲区；
+  - `check_notes.py`：修复含平衡圆括号的图片路径（如 `assets/diagram(1).svg`）被截断误报断链的问题；支持传入多个 `--temp-dir` 候选暂存区；新增 `--expect-cards` 对承诺导出的部分核心课次执行硬校验且不对未导出课次误报缺卡；新增 `--json` 结构化输出供宿主工具直接消费；
+  - `check_update.py`：修复用户主目录下散拷副本（如 `~/Downloads/study`）被全局 `~/.agents/.skill-lock.json` 劫持误判为 `npx-skills` 渠道的问题；
+  - `scripts/lint_study.py`：单测执行使用独立临时 `UV_PROJECT_ENVIRONMENT`，避免在仓库树内残留 `.venv` 污染发版校验，并在仓库级 `tests/` 同步纳管全套 `91` 项回归单测。
+
 ## [0.7.3] - 2026-12-04
 
 ### Changed

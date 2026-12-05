@@ -238,11 +238,21 @@ _GLOBAL_SKILL_DIR_MARKERS = (
 _STUDY_REMOTE_RE = re.compile(r"(?:^|[/:])study(?:-skill)?(?:\.git)?/?$", re.I)
 
 
-def _looks_like_global_skill_dir(path: pathlib.Path, work_cwd: pathlib.Path) -> bool:
+def _looks_like_global_skill_dir(
+    path: pathlib.Path,
+    work_cwd: pathlib.Path,
+    user_home: pathlib.Path | None = None,
+) -> bool:
+    norm = os.path.abspath(str(path)).replace("\\", "/").lower().rstrip("/") + "/"
+    if not any(marker in norm for marker in _GLOBAL_SKILL_DIR_MARKERS):
+        return False
+    if user_home is not None:
+        home_norm = os.path.abspath(str(user_home)).replace("\\", "/").lower().rstrip("/")
+        if any(norm.startswith(home_norm + marker) for marker in _GLOBAL_SKILL_DIR_MARKERS):
+            return True
     if _is_lexical_subpath(path, work_cwd) or _is_subpath(path, work_cwd):
         return False
-    norm = os.path.abspath(str(path)).replace("\\", "/").lower().rstrip("/") + "/"
-    return any(marker in norm for marker in _GLOBAL_SKILL_DIR_MARKERS)
+    return True
 
 
 def _npx_target_skills(raw_dir: pathlib.Path, resolved_dir: pathlib.Path, lock_path: pathlib.Path) -> str:
@@ -375,10 +385,11 @@ def detect_install_channel(
     global_locks = [user_home / ".agents" / ".skill-lock.json"]
     if xdg_state:
         global_locks.insert(0, pathlib.Path(xdg_state) / "skills" / ".skill-lock.json")
+    in_xdg_skills = bool(xdg_state) and _is_within(raw_dir, resolved_dir, pathlib.Path(xdg_state) / "skills")
     if (
-        _is_within(raw_dir, resolved_dir, user_home)
-        or _looks_like_global_skill_dir(raw_dir, work_cwd)
-        or _looks_like_global_skill_dir(resolved_dir, work_cwd)
+        in_xdg_skills
+        or _looks_like_global_skill_dir(raw_dir, work_cwd, user_home)
+        or _looks_like_global_skill_dir(resolved_dir, work_cwd, user_home)
     ):
         for g_lock in global_locks:
             if _read_lock_has_skill(g_lock):
