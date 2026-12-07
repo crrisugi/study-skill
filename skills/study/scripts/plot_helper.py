@@ -19,7 +19,7 @@ r"""study 伴学绘图底座与高频图元库（已装入 scripts 项目环境�
 提示：上下标一律用 $...$（勿敲裸上下标如 N₂ 或 10⁻⁸），中文放 $...$ 外（环境变量或金额字面量写 \$HOME / \$100），不用 \begin{...}（分块阵用矩形分格），含公式无需加粗。
 """
 from __future__ import annotations
-import argparse, atexit, base64, html, importlib.util, io, mimetypes, pathlib, re, sys
+import argparse, base64, html, io, mimetypes, pathlib, re, sys
 import matplotlib
 matplotlib.use("Agg")
 from matplotlib import cycler, patches
@@ -780,28 +780,6 @@ def wrap_image_html(img_path: str | pathlib.Path, html_path: str | pathlib.Path)
         f"{body}\n</body></html>\n"
     )
     dst.write_text(html_str, encoding="utf-8")
-
-
-def _notify_update() -> None:
-    try:
-        upd = pathlib.Path(__file__).with_name("check_update.py")
-        if not upd.is_file():
-            return
-        prev_dont_write = sys.dont_write_bytecode
-        sys.dont_write_bytecode = True
-        try:
-            spec = importlib.util.spec_from_file_location("_study_check_update", upd)
-            if spec and spec.loader:
-                mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
-                mod.maybe_notify(upd.resolve().parents[1])
-        finally:
-            sys.dont_write_bytecode = prev_dont_write
-    except Exception:
-        pass
-
-
-atexit.register(_notify_update)
 
 
 if __name__ == "__main__":

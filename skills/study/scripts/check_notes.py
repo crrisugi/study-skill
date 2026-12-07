@@ -1,13 +1,12 @@
-"""伴学落盘笔记自动入库配图、蓝图状态同步与完整度体检脚本（纯 Python 标准库，零外部依赖）
+"""伴学落盘笔记自动入库配图、蓝图状态同步与完整度体检脚本（纯 Python 标准库，零外部依赖；支持中英双语归档协议）
 
 用法：
   python check_notes.py "<单张笔记.md路径>"
-  python check_notes.py "<笔记目录路径>" [--expect-cards "01,03"] [--temp-dir "<临时图目录>"] [--json]
+  python check_notes.py "<笔记目录路径>" [--expect-cards "01,03"] [--temp-dir "<临时图目录>"] [--check-update] [--json]
 """
 from __future__ import annotations
 
 import argparse
-import atexit
 import importlib.util
 import json
 import pathlib
@@ -30,20 +29,34 @@ _INLINE_CODE_RE = re.compile(r"(?<!`)(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)")
 _EMBED_TAG_RE = re.compile(r"<agent-embed\b", re.I)
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\((<[^>\n]*>|(?:[^()\n]|\([^()\n]*\))*)\)")
 _ABS_TARGET_RE = re.compile(r"^(?:file:|https?://|[A-Za-z]:|[/\\])", re.I)
-_UNSAVED_TAG_RE = re.compile(r"\s*[（(]\s*未落盘\s*[）)]")
+_UNSAVED_TAG_RE = re.compile(
+    r"\s*(?:[（(]\s*(?:未落盘|unsaved|not\s+archived)\s*[）)]|\[\s*(?:未落盘|unsaved|not\s+archived)\s*\])",
+    re.I,
+)
 _CARD_ID_BODY = r"[0-9]+(?:\.[1-9][0-9]*)?_0\.[1-9][0-9]*|[0-9]+(?:\.[1-9][0-9]*)?"
 _PLAN_ROW_RE = re.compile(
-    rf"^\|\s*(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课)|卡\s*)({_CARD_ID_BODY})(?:\s*课)?(?![\d.A-Za-z_])"
+    rf"^\|\s*\**(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课)|卡\s*|Lesson\s+)({_CARD_ID_BODY})(?:\s*课)?\**(?![\d.A-Za-z_])",
+    re.I,
 )
 _CARD_FILE_RE = re.compile(
-    rf"^(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课(?:[_\-\s]|$))|卡\s*(?=(?:{_CARD_ID_BODY})(?:[_\-\s]|$)))({_CARD_ID_BODY})(?:\s*课)?(?:[_\-\s]|$)"
+    rf"^(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课(?:[_\-\s]|$))|卡\s*(?=(?:{_CARD_ID_BODY})(?:[_\-\s]|$))|Lesson(?:[_\s]+)?(?=(?:{_CARD_ID_BODY})(?:[_\-\s]|$)))({_CARD_ID_BODY})(?:\s*课)?(?:[_\-\s]|$)",
+    re.I,
 )
 _PREREQ_RE = re.compile(r"^(\d+)(?:\.([1-9]\d*))?_0\.([1-9]\d*)$")
 _MAIN_CARD_RE = re.compile(r"^(\d+)(?:\.([1-9]\d*))?$")
 _IMAGE_EXTS = {".svg", ".png", ".jpg", ".jpeg", ".webp"}
-_RECAP_HEADING_RE = re.compile(r"^##\s+.*(?:已学主线|各课关键结论)")
+_BLUEPRINT_NAMES = ("00_伴学脉络蓝图.md", "00_study_blueprint.md")
+_UNSTUDIED_STATUS_RE = re.compile(
+    r"^(?:待|未|(?:pending|todo|upcoming|unstudied|not\s+started|planned)\b)",
+    re.I,
+)
+_RECAP_HEADING_RE = re.compile(
+    r"^##\s+.*(?:已学主线|各课关键结论|Key\s+Takeaways|Lesson\s+Takeaways|Key\s+Conclusions)",
+    re.I,
+)
 _RECAP_ENTRY_CARD_RE = re.compile(
-    rf"^\s*(?:[-*+]|\d+[.)])\s*\**(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课)|卡\s*)({_CARD_ID_BODY})(?:\s*课)?(?![\d.A-Za-z_])"
+    rf"^\s*(?:[-*+]|\d+[.)])\s*\**(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课)|卡\s*|Lesson\s+)({_CARD_ID_BODY})(?:\s*课)?(?![\d.A-Za-z_])",
+    re.I,
 )
 
 
@@ -115,8 +128,9 @@ def _normalize_expect_spec(spec: str) -> str:
     if m := _CARD_FILE_RE.match(s):
         return _normalize_card_id(m.group(1))
     m_lbl = re.match(
-        rf"^(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课)|卡\s*)({_CARD_ID_BODY})(?:\s*课)?$",
+        rf"^(?:第\s*(?=(?:{_CARD_ID_BODY})\s*课)|卡\s*|Lesson[_\s]*)({_CARD_ID_BODY})(?:\s*课)?$",
         s,
+        re.I,
     )
     if m_lbl:
         return _normalize_card_id(m_lbl.group(1))
@@ -345,6 +359,22 @@ def _parse_blueprint_cards(blueprint_path: pathlib.Path) -> list[str]:
     return planned
 
 
+def _resolve_blueprint(dir_path: pathlib.Path) -> pathlib.Path:
+    for name in _BLUEPRINT_NAMES:
+        cand = dir_path / name
+        if cand.is_file():
+            return cand
+    return dir_path / _BLUEPRINT_NAMES[0]
+
+
+def _format_card_label(cid: str, label_mode: str) -> str:
+    if label_mode == "en":
+        return f"Lesson {cid}"
+    if label_mode == "lesson":
+        return f"第 {cid} 课"
+    return f"卡 {cid}"
+
+
 def _parse_unstudied_cards(blueprint_path: pathlib.Path) -> tuple[set[str], bool]:
     unstudied: set[str] = set()
     uses_lesson = False
@@ -355,12 +385,33 @@ def _parse_unstudied_cards(blueprint_path: pathlib.Path) -> tuple[set[str], bool
     for line in lines:
         s = line.strip()
         if m := _PLAN_ROW_RE.match(s):
-            if re.match(r"^\|\s*第\s*", s):
+            if re.match(r"^\|\s*\**(?:第\s*|Lesson\s+)", s, re.I):
                 uses_lesson = True
             cells = [c.strip() for c in s.strip("|").split("|")]
-            if len(cells) >= 4 and re.match(r"^(?:待|未)", cells[-1]):
+            if len(cells) >= 4 and _UNSTUDIED_STATUS_RE.match(cells[-1]):
                 unstudied.add(_normalize_card_id(m.group(1)))
     return unstudied, uses_lesson
+
+
+def _detect_label_mode(
+    blueprint_path: pathlib.Path,
+    disk_cards: dict[str, pathlib.Path],
+    uses_lesson: bool,
+) -> str:
+    if blueprint_path.name.lower().startswith("00_study_blueprint") or any(
+        p.stem.lower().startswith("lesson") for p in disk_cards.values()
+    ):
+        return "en"
+    if blueprint_path.is_file():
+        try:
+            raw_bp = blueprint_path.read_text(encoding="utf-8-sig")
+            if re.search(r"^\|\s*\**Lesson\s+", raw_bp, re.I | re.M):
+                return "en"
+        except (OSError, UnicodeError):
+            pass
+    if uses_lesson or any(p.stem.startswith("第") for p in disk_cards.values()):
+        return "lesson"
+    return "card"
 
 
 def _parse_skipped_cards(blueprint_path: pathlib.Path) -> set[str]:
@@ -378,7 +429,7 @@ def _parse_skipped_cards(blueprint_path: pathlib.Path) -> set[str]:
             continue
         if re.match(r"^##\s+\S", stripped):
             break
-        if "未落盘" not in stripped:
+        if not _UNSAVED_TAG_RE.search(stripped):
             continue
         if m := _RECAP_ENTRY_CARD_RE.match(line):
             skipped.add(_normalize_card_id(m.group(1)))
@@ -439,12 +490,17 @@ def check_notes_dir(
         if cm := _CARD_FILE_RE.match(md.stem):
             cid, _ = _parse_card_id(cm.group(1))
             if cid in disk_cards:
-                dup_label = f"重号讲义 第 {cid} 课" if md.stem.startswith("第") else f"重号卡片 卡 {cid}"
+                if md.stem.lower().startswith("lesson"):
+                    dup_label = f"重号讲义 Lesson {cid}"
+                elif md.stem.startswith("第"):
+                    dup_label = f"重号讲义 第 {cid} 课"
+                else:
+                    dup_label = f"重号卡片 卡 {cid}"
                 warnings.append(f"存在{dup_label}: {disk_cards[cid].name} 与 {md.name}")
             else:
                 disk_cards[cid] = md
 
-    blueprint = dir_path / "00_伴学脉络蓝图.md"
+    blueprint = _resolve_blueprint(dir_path)
     if blueprint.is_file() and disk_cards:
         _sync_blueprint_saved_tags(blueprint, set(disk_cards))
 
@@ -457,10 +513,11 @@ def check_notes_dir(
                 warnings.append(f"assets/{img.name} 未被任何讲义 .md 引用（疑似孤儿图）")
 
     planned_ids = _parse_blueprint_cards(blueprint) if blueprint.is_file() else []
+    if blueprint.is_file() and not planned_ids:
+        warnings.append(f"{blueprint.name} 未识别到有效计划课次行（请核对表格首列 第XX课 / Lesson XX 格式）")
     skipped_ids = _parse_skipped_cards(blueprint) if blueprint.is_file() else set()
     unstudied_ids, uses_lesson = _parse_unstudied_cards(blueprint) if blueprint.is_file() else (set(), False)
-    if not uses_lesson and any(p.stem.startswith("第") for p in disk_cards.values()):
-        uses_lesson = True
+    label_mode = _detect_label_mode(blueprint, disk_cards, uses_lesson)
 
     expected_list: list[str] = []
     if expect_cards is not None:
@@ -475,13 +532,13 @@ def check_notes_dir(
         for cid in expected_list:
             if cid not in disk_cards:
                 missing_cards.append(cid)
-                label = f"第 {cid} 课" if uses_lesson else f"卡 {cid}"
+                label = _format_card_label(cid, label_mode)
                 errors.append(f"承诺导出的讲义 {label} 尚未落盘")
     else:
         for cid in planned_ids:
             if cid not in disk_cards and cid not in skipped_ids and cid not in unstudied_ids:
                 missing_cards.append(cid)
-                label = f"第 {cid} 课" if uses_lesson else f"卡 {cid}"
+                label = _format_card_label(cid, label_mode)
                 warnings.append(f"蓝图计划项 {label} 尚未落盘")
 
     latest_card = (
@@ -513,6 +570,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("target", type=pathlib.Path, help="待检查的单张笔记 .md 文件或笔记目录路径")
     ap.add_argument("--temp-dir", type=pathlib.Path, action="append", default=None, help="可选指定临时配图源目录（可多次指定，默认取系统临时目录）")
     ap.add_argument("--expect-cards", action="append", default=None, help="显式指定本次承诺导出的课次列表（逗号分隔或重复传参；缺失按错误返回非零码）")
+    ap.add_argument("--check-update", action="store_true", help="体检通过后按本地缓存低打扰检查一次新版本")
     ap.add_argument("--json", action="store_true", help="以结构化 JSON 输出体检结果")
     args = ap.parse_args(argv)
     target = args.target
@@ -529,7 +587,7 @@ def main(argv: list[str] | None = None) -> int:
         errors, refs = check_note_file(target, temp_dir=args.temp_dir)
         if not errors and (cm := _CARD_FILE_RE.match(target.stem)):
             cid, _ = _parse_card_id(cm.group(1))
-            _sync_blueprint_saved_tags(target.parent / "00_伴学脉络蓝图.md", {cid})
+            _sync_blueprint_saved_tags(_resolve_blueprint(target.parent), {cid})
         if args.json:
             print(
                 json.dumps(
@@ -547,6 +605,8 @@ def main(argv: list[str] | None = None) -> int:
             print("[FAIL] 笔记单卡体检未通过:\n- " + "\n- ".join(errors), file=sys.stderr)
             return 1
         print(f"[PASS] 单篇讲义体检通过: {target.name}（引用配图 {len(refs)} 张）")
+        if args.check_update:
+            _notify_update()
         return 0
 
     if target.is_dir():
@@ -575,6 +635,8 @@ def main(argv: list[str] | None = None) -> int:
             f"已归档讲义 {summary.get('card_count', 0)}/{total_planned} 份 | "
             f"最新: {latest} | 引用配图 {summary.get('referenced_asset_count', 0)} 张"
         )
+        if args.check_update:
+            _notify_update()
         return 0
 
     msg = f"不支持的目标类型: {target}"
@@ -605,5 +667,4 @@ def _notify_update() -> None:
 
 
 if __name__ == "__main__":
-    atexit.register(_notify_update)
     raise SystemExit(main())

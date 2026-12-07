@@ -22,7 +22,7 @@ def setUpModule():
     unittest.addModuleCleanup(_env.stop)
     import plot_helper
     ph = plot_helper
-    atexit.unregister(ph._notify_update)
+    assert not hasattr(ph, "_notify_update")
 
 
 class PlotHelperTests(unittest.TestCase):
@@ -313,13 +313,14 @@ class PlotHelperTests(unittest.TestCase):
                 ph.wrap_image_html(src, dst)
             self.assertFalse(dst.exists())
 
-    def test_wrap_cli_uses_same_offline_path(self):
+    def test_wrap_cli_uses_same_offline_path_without_atexit_hook(self):
         src = self.root / "图.png"
         src.write_bytes(b"png")
         dst = self.root / "图.html"
         with mock.patch("sys.argv", ["plot_helper.py", "--wrap-html", str(src), str(dst)]), \
-                mock.patch.object(atexit, "register"), contextlib.redirect_stdout(io.StringIO()):
+                mock.patch.object(atexit, "register") as reg, contextlib.redirect_stdout(io.StringIO()):
             runpy.run_path(ph.__file__, run_name="__main__")
+        reg.assert_not_called()
         self.assertIn("data:image/png;base64,", dst.read_text(encoding="utf-8"))
 
 
