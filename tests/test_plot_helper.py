@@ -17,7 +17,7 @@ def setUpModule():
     global ph, _mpl_temp, _env
     _mpl_temp = tempfile.TemporaryDirectory(dir=pathlib.Path(__file__).parent)
     unittest.addModuleCleanup(_mpl_temp.cleanup)
-    _env = mock.patch.dict(os.environ, {"MPLCONFIGDIR": _mpl_temp.name, "STUDY_NO_UPDATE_CHECK": "1"})
+    _env = mock.patch.dict(os.environ, {"MPLCONFIGDIR": _mpl_temp.name})
     _env.start()
     unittest.addModuleCleanup(_env.stop)
     import plot_helper

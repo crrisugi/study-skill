@@ -2,19 +2,21 @@
 
 All notable changes to `study-skill` will be documented in this file.
 
-## [0.8.0] - 2026-12-07
+## [2026-12-07] - 纯中文精修、去 Release 极简化与首页体验重构
 
 ### Added
-- **中英双语归档校验协议与英文首页（`check_notes.py`、`README_EN.md`、`assets/demo_nyquist_aliasing.svg`、`.github/ISSUE_TEMPLATE/bug_report.md`）**：
-  - `check_notes.py` 原生支持英文蓝图 `00_study_blueprint.md`、`Lesson XX` 计划表与结论留底、`LessonXX_<Concept>.md` 讲义编号、`Pending / Not started` 未学状态及 `(unsaved) / [not archived]` 标签自动摘除，并对无法识别计划行的异常蓝图输出显式核对告警（消除空解析静默通过盲区）；
-  - 新增公开矢量配图样例 `assets/demo_nyquist_aliasing.svg`、英文使用文档 `README_EN.md` 及免运行会话即可提交的常规安装/运行问题 Issue 模板 `bug_report.md`。
+- **公开数理矢量配图样例与常规反馈入口（`assets/demo_nyquist_aliasing.svg`、`.github/ISSUE_TEMPLATE/bug_report.md`）**：
+  - 新增由 `plot_helper.py` 实测导出的双栏中英公式全转曲矢量配图样例 `assets/demo_nyquist_aliasing.svg` 及免运行会话即可提交的常规安装/运行问题 Issue 模板 `bug_report.md`；`check_notes.py` 新增对无法识别有效计划课次行的异常蓝图显式核对提醒。
 
 ### Changed
-- **主副技能规程去代号舒展、判题取证加固与跨宿主触发解锁（`skills/study/`、`skills/study-feedback/`）**：
-  - **跨宿主显式触发与开局消歧（`1A`）**：保留 `disable-model-invocation: true` 保护日常编码会话零误触发，解除正文中字面敲入 `/study` 的单一语法限制以兼容各宿主原生显式调用，并补充孤立短问题开局一句确认门禁；
-  - **去内部行话与高区分度设题/判题准则**：移除 `1° / 1.1 / 2° / 双池盲写 / 封存盘` 等内部代号并将高密复合长句拆为单一职责条目；明确问题卡聚焦条件扰动预测、似是而非错解辨析、源码输出预测与跨课自然迁移，合入“只按学习者实际表达判准、严禁脑补未说出的前提计入已验实底座、不用客套夸赞代判断”证据边界，支持单题局部难度/直讲覆盖；
-  - **缺 `uv` 优雅降级与更新探针显式化（`2A`）**：`workflows/plotting.md` 补齐无 `uv` 环境时免中断授课降级路径；摘除 `plot_helper.py` 模块顶层导入的 `atexit` 隐式更新钩子与 `study-feedback` 收尾更新检查，`check_notes.py` 改为仅在显式传入 `--check-update` 时低频检查新版，并透明披露 `study-feedback` 的 Formspree 私密转发与公开 GitHub Issue 可见性差异；
-  - **首页叙事重构（`README.md`）**：前置真实推导配图速览、30 秒快速上手与按能力分层的环境说明，将维护细节与目录树折叠下沉。
+- **主副技能纯中文精修、判题证据加固与跨宿主触发解锁（`skills/study/`、`skills/study-feedback/`）**：
+  - 保留 `disable-model-invocation: true` 与 `ADR-02` 无免测豁免红线，解除正文中字面敲入 `/study` 的单一语法限制以兼容各宿主原生显式调用；清理 `1° / 1.1 / 2° / 封存盘 / 双池盲写` 等内部代号并将超长复合句拆为平实短条目；
+  - 明确问题卡聚焦条件扰动、似是而非误推辨析与代码输出预测，合入“只按学习者实际说出的内容判准，未说出的前提严禁代补计入已验实底座，不用客套夸赞代替判断”证据边界；
+  - `workflows/plotting.md` 补齐缺 `uv` 环境免中断授课的降级路径；`study-feedback` 先在本地生成四要素代码块并透明披露 Formspree 私密转发与公开 GitHub Issue 的可见性差异；`README.md` 重构为一屏效果速览、30 秒上手与按能力分层的环境说明。
+
+### Removed
+- **彻底去 Release 化并裁撤自研更新器（`check_update.py`、`VERSION`、`release.yml`）**：
+  - 移除 `skills/study/scripts/check_update.py`、`tests/test_check_update.py`、`VERSION`、`skills/study/VERSION`、`.github/workflows/release.yml` 及 `plot_helper.py` / `check_notes.py` 的全部隐式更新钩子，全仓脚本回归 100% 纯本地离线运行，统一通过 `npx skills update` 或 `git pull` 跟踪 `main` 分支更新。
 
 ## [0.7.5] - 2026-12-06
 

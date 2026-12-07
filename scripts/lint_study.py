@@ -24,18 +24,15 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 STUDY_DIR = pathlib.Path(os.environ.get("STUDY_DIR") or (REPO_ROOT / "skills" / "study"))
 FEEDBACK_DIR = REPO_ROOT / "skills" / "study-feedback"
 STUDY_MD = STUDY_DIR / "SKILL.md"
-STUDY_VERSION = STUDY_DIR / "VERSION"
 FEEDBACK_MD = FEEDBACK_DIR / "SKILL.md"
 REFS_DIR = STUDY_DIR / "references"
 WORKFLOWS_DIR = STUDY_DIR / "workflows"
 SCRIPTS_DIR = STUDY_DIR / "scripts"
 PLOT_HELPER = SCRIPTS_DIR / "plot_helper.py"
 CHECK_NOTES = SCRIPTS_DIR / "check_notes.py"
-CHECK_UPDATE = SCRIPTS_DIR / "check_update.py"
 SUBMIT_FEEDBACK = FEEDBACK_DIR / "scripts" / "submit_feedback.py"
 STUDY_MAX_LINES = 200
 STUDY_MAX_CHARS = 12500
-SEMVER_RE = re.compile(r"^[vV]?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$")
 
 ALLOWED_SLASH_TOKENS = {"study", "study-feedback", "tmp", "home", "users", "usr", "etc", "var", "dev", "bin"}
 SLASH_CMD_RE = re.compile(r"(?<![A-Za-z0-9_.:/<>\\~-])/(?P<cmd>[a-z][a-z0-9_-]{2,})(?![A-Za-z0-9_-])")
@@ -99,24 +96,16 @@ def check_docs_and_assets() -> list[str]:
         if wn > 80:
             errs.append(f"workflows/{wf.name} 行数超限: {wn} > 80")
 
-    for req_asset in (PLOT_HELPER, CHECK_NOTES, CHECK_UPDATE, SCRIPTS_DIR / "pyproject.toml", SCRIPTS_DIR / "uv.lock"):
+    for req_asset in (PLOT_HELPER, CHECK_NOTES, SCRIPTS_DIR / "pyproject.toml", SCRIPTS_DIR / "uv.lock"):
         if not req_asset.exists():
             errs.append(f"缺失 study/scripts 核心运行资产: {req_asset.name}")
-    if (SCRIPTS_DIR / "check_svg.py").exists():
-        errs.append("check_svg.py 已裁撤归位，不应残留在 study/scripts/")
+    for retired in ("check_svg.py", "check_update.py"):
+        if (SCRIPTS_DIR / retired).exists():
+            errs.append(f"{retired} 已裁撤归位，不应残留在 study/scripts/")
+    if (STUDY_DIR / "VERSION").exists() or (REPO_ROOT and (REPO_ROOT / "VERSION").exists()):
+        errs.append("VERSION 文件已随去 Release 化一并裁撤，不应残留")
     if not SUBMIT_FEEDBACK.exists():
         errs.append(f"缺失 study-feedback/scripts 核心运行资产: {SUBMIT_FEEDBACK.name}")
-
-    if not STUDY_VERSION.exists():
-        errs.append("缺失 study/VERSION 版本号文件")
-    else:
-        study_ver = STUDY_VERSION.read_text(encoding="utf-8").strip()
-        if not SEMVER_RE.match(study_ver):
-            errs.append(f"study/VERSION 非法 semver 格式: {study_ver!r}")
-        elif REPO_ROOT and (REPO_ROOT / "VERSION").exists():
-            root_ver = (REPO_ROOT / "VERSION").read_text(encoding="utf-8").strip()
-            if root_ver != study_ver:
-                errs.append(f"仓库根目录 VERSION ({root_ver}) 与 study/VERSION ({study_ver}) 不一致")
 
     study_gitignore = STUDY_DIR / ".gitignore"
     if not study_gitignore.exists() or "local_config.json" not in study_gitignore.read_text(encoding="utf-8"):
@@ -327,7 +316,6 @@ def smoke_test_plot() -> list[str]:
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUTF8"] = "1"
-        env["STUDY_NO_UPDATE_CHECK"] = "1"
         if not (SCRIPTS_DIR / ".venv").exists():
             env["UV_PROJECT_ENVIRONMENT"] = str(pathlib.Path(tmp) / "venv")
         try:
@@ -578,134 +566,6 @@ def smoke_test_submit_feedback() -> list[str]:
     return []
 
 
-def smoke_test_update_checker() -> list[str]:
-    if not CHECK_UPDATE.exists():
-        return []
-    mod = _load_module("study_check_update_test", CHECK_UPDATE)
-    if mod is None:
-        return ["无法加载 check_update.py 进行离线自检"]
-
-    try:
-        assert mod.parse_semver("v0.2.0")[:3] == (0, 2, 0)
-        assert mod.is_strictly_newer("0.2.1", "0.2.0") is True
-        assert mod.is_strictly_newer("0.2.0", "0.2.0") is False
-        assert mod.is_strictly_newer("0.2.0", "0.3.0") is False
-        assert mod.is_strictly_newer("0.2.0", "0.2.0-rc.1") is True
-        assert mod.is_strictly_newer("0.2.0-rc.1", "0.2.0") is False
-        assert mod.extract_tag_from_location("https://github.com/crrisugi/study-skill/releases/tag/v0.3.0") == "v0.3.0"
-        assert mod.extract_tag_from_location("https://github.com/crrisugi/study-skill/releases") is None
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            p_dir = root / ".claude" / "plugins" / "cache" / "study"
-            p_dir.mkdir(parents=True)
-            assert mod.detect_install_channel(p_dir, cwd=root)["channel"] == "plugin-managed"
-
-            proj = root / "proj"
-            proj_skill = proj / ".agents" / "skills" / "study"
-            proj_skill.mkdir(parents=True)
-            (proj / "skills-lock.json").write_text('{"version":2,"skills":{"study":{}}}', encoding="utf-8")
-            proj_ch = mod.detect_install_channel(proj_skill, cwd=proj, home_dir=root / "empty_home")
-            assert proj_ch["channel"] == "npx-skills" and proj_ch["scope"] == "project"
-
-            home = root / "home"
-            (home / ".agents").mkdir(parents=True)
-            (home / ".agents" / ".skill-lock.json").write_text('{"version":3,"skills":{"study":{}}}', encoding="utf-8")
-            g_skill = home / ".agents" / "skills" / "study"
-            g_skill.mkdir(parents=True)
-            glob_ch = mod.detect_install_channel(g_skill, cwd=root, home_dir=home)
-            assert glob_ch["channel"] == "npx-skills" and glob_ch["scope"] == "global"
-
-            git_repo = root / "study-skill"
-            (git_repo / ".git").mkdir(parents=True)
-            git_skill = git_repo / "skills" / "study"
-            git_skill.mkdir(parents=True)
-            assert mod.detect_install_channel(git_skill, cwd=root, home_dir=home)["channel"] == "git-clone"
-
-            official_repo = root / "custom-dir"
-            (official_repo / ".git").mkdir(parents=True)
-            (official_repo / ".git" / "config").write_text(
-                '[remote "origin"]\n\turl = https://github.com/crrisugi/study-skill.git\n',
-                encoding="utf-8",
-            )
-            off_skill = official_repo / "skills" / "study"
-            off_skill.mkdir(parents=True)
-            assert mod.detect_install_channel(off_skill, cwd=root, home_dir=home)["channel"] == "git-clone"
-
-            dotfiles = root / "my-dotfiles"
-            (dotfiles / ".git").mkdir(parents=True)
-            (dotfiles / ".git" / "config").write_text(
-                '[remote "origin"]\n\turl = https://github.com/example/dotfiles.git\n',
-                encoding="utf-8",
-            )
-            dot_skill = dotfiles / "skills" / "study"
-            dot_skill.mkdir(parents=True)
-            dot_ch = mod.detect_install_channel(dot_skill, cwd=root, home_dir=home)
-            assert dot_ch["channel"] == "manual-copy", dot_ch
-            assert "uv run --no-project" in dot_ch.get("alt_upgrade_cmd", ""), dot_ch
-
-            (home / ".agents" / "skills" / "study-feedback").mkdir(parents=True)
-            (home / ".agents" / "skills" / "study-feedback" / "SKILL.md").write_text("# fb\n", encoding="utf-8")
-            both_ch = mod.detect_install_channel(g_skill, cwd=root, home_dir=home)
-            assert both_ch["channel"] == "npx-skills" and "study study-feedback" in both_ch["upgrade_cmd"], both_ch
-
-            ext_skill = root / "ext_drive" / ".gemini" / "config" / "skills" / "study"
-            ext_skill.mkdir(parents=True)
-            ext_ch = mod.detect_install_channel(ext_skill, cwd=root / "work", home_dir=home)
-            assert ext_ch["channel"] == "npx-skills" and ext_ch["scope"] == "global", ext_ch
-
-            man_skill = root / "manual" / "study"
-            man_skill.mkdir(parents=True)
-            man_ch = mod.detect_install_channel(man_skill, cwd=root, home_dir=home)
-            assert man_ch["channel"] == "manual-copy", man_ch
-            assert "uv run --no-project" in man_ch.get("alt_upgrade_cmd", ""), man_ch
-
-            import io as _io
-            (man_skill / "VERSION").write_text("0.4.0\n", encoding="utf-8")
-            upd_cache = root / "upd_cache.json"
-            upd_cache.write_text(
-                json.dumps(
-                    {
-                        "last_checked_at": time.time(),
-                        "last_status": "ok",
-                        "latest_version": "9.9.9",
-                        "latest_tag": "v9.9.9",
-                    }
-                ),
-                encoding="utf-8",
-            )
-            saved_env = {k: os.environ.get(k) for k in ("STUDY_UPDATE_CACHE_PATH", *mod.OPT_OUT_ENV_VARS)}
-            try:
-                for k in mod.OPT_OUT_ENV_VARS:
-                    os.environ.pop(k, None)
-                os.environ["STUDY_UPDATE_CACHE_PATH"] = str(upd_cache)
-                nbuf = _io.StringIO()
-                assert mod.maybe_notify_sync(man_skill, stream=nbuf) is True
-                assert "[study] 发现新版 v9.9.9" in nbuf.getvalue(), nbuf.getvalue()
-            finally:
-                for k, v in saved_env.items():
-                    if v is None:
-                        os.environ.pop(k, None)
-                    else:
-                        os.environ[k] = v
-
-            src_sync = root / "src_study"
-            dst_sync = root / "dst_study"
-            src_sync.mkdir()
-            dst_sync.mkdir()
-            (src_sync / "SKILL.md").write_text("# new\n", encoding="utf-8")
-            (dst_sync / "SKILL.md").write_text("# old\n", encoding="utf-8")
-            (dst_sync / "local_config.json").write_text('{"profile_path":"x"}', encoding="utf-8")
-            (dst_sync / "stale.md").write_text("stale", encoding="utf-8")
-            mod._sync_skill_tree(src_sync, dst_sync, {".venv", "__pycache__", "local_config.json"})
-            assert (dst_sync / "local_config.json").exists() and not (dst_sync / "stale.md").exists()
-    except AssertionError as err:
-        return [f"check_update 离线断言失败: {err}"]
-    except Exception as err:
-        return [f"check_update 离线自检异常: {err}"]
-    return []
-
-
 def run_repo_unit_tests() -> list[str]:
     tests_dir = REPO_ROOT / "tests"
     if not tests_dir.is_dir() or not any(tests_dir.glob("test_*.py")):
@@ -715,7 +575,6 @@ def run_repo_unit_tests() -> list[str]:
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUTF8"] = "1"
-        env["STUDY_NO_UPDATE_CHECK"] = "1"
         env["PYTHONPATH"] = str(SCRIPTS_DIR)
         if not (SCRIPTS_DIR / ".venv").exists():
             env["UV_PROJECT_ENVIRONMENT"] = str(pathlib.Path(tmp) / "venv")
@@ -750,7 +609,6 @@ def main() -> None:
         + smoke_test_plot()
         + smoke_test_check_notes()
         + smoke_test_submit_feedback()
-        + smoke_test_update_checker()
         + run_repo_unit_tests()
     )
     if args.dist_check:
@@ -760,11 +618,10 @@ def main() -> None:
         sys.exit(1)
 
     wf_cnt = len(list(WORKFLOWS_DIR.glob("*.md"))) if WORKFLOWS_DIR.exists() else 0
-    ver_str = STUDY_VERSION.read_text(encoding="utf-8").strip() if STUDY_VERSION.exists() else "?"
     study_lines = STUDY_MD.read_text(encoding="utf-8").splitlines()
     study_chars = sum(len(line) for line in study_lines)
     print(
-        f"[PASS] version=v{ver_str} | study={len(study_lines)}行/{study_chars}字 | "
+        f"[PASS] study={len(study_lines)}行/{study_chars}字 | "
         f"workflows={wf_cnt}份双向对齐 | "
         f"study-feedback={len(FEEDBACK_MD.read_text(encoding='utf-8').splitlines())}行 | "
         f"plot_helper={len(PLOT_HELPER.read_text(encoding='utf-8').splitlines())}行 | "

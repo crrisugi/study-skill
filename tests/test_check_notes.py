@@ -287,73 +287,14 @@ class CheckNotesTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("第 02 课 尚未落盘", buf.getvalue())
 
-    def test_english_blueprint_lessons_and_unsaved_sync(self):
-        en_dir = self.root / "guided_study_en"
-        en_dir.mkdir()
-        (self.temp / "topic_Lesson01_vec.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>', encoding="utf-8")
-        bp = en_dir / "00_study_blueprint.md"
-        bp.write_text(
-            "# 00 | Fourier Optics (In Progress)\n\n"
-            "## 1. Current Learner Snapshot\n- **Verified Foundations**: complex exponentials\n\n"
-            "## 2. Dynamic Lesson Plan\n"
-            "| Lesson | Topic & Core Question | Notes | Status |\n"
-            "| :--- | :--- | :--- | :---: |\n"
-            "| Lesson 1_0.1 | Spatial Frequency Intuition | bridge | Completed |\n"
-            "| **Lesson 1** | Angular Spectrum Derivation | core | Completed |\n"
-            "| Lesson 2 | Evanescent Cutoff | core | Completed |\n"
-            "| Lesson 3 | Fresnel Approximation | next | Pending |\n"
-            "| Lesson 4 | Fraunhofer Limit | later | Not started |\n\n"
-            "## 3. Key Takeaways per Lesson\n"
-            "- **Lesson 1_0.1**: spatial wavevector components (unsaved)\n"
-            "- **Lesson 1**: propagation transfer function (unsaved)\n"
-            "- **Lesson 2**: cutoff condition [not archived]\n",
-            encoding="utf-8",
-        )
-        (en_dir / "Lesson01_0.1_Spatial_Frequency.md").write_text("# Lesson 01_0.1 | Prereq\n", encoding="utf-8")
-        (en_dir / "Lesson01_Angular_Spectrum.md").write_text(
-            "# Lesson 01 | Angular Spectrum\n\n![Vec](assets/topic_Lesson01_vec.svg)\n",
-            encoding="utf-8",
-        )
-        errs, warns, summary = cn.check_notes_dir(en_dir, self.temp)
-        self.assertEqual(errs, [])
-        self.assertEqual(warns, [])
-        self.assertEqual(summary["planned_count"], 5)
-        self.assertEqual(summary["card_count"], 2)
-        self.assertEqual(summary["skipped_count"], 1)
-        self.assertTrue((en_dir / "assets" / "topic_Lesson01_vec.svg").is_file())
-        synced_bp = bp.read_text(encoding="utf-8")
-        self.assertNotIn("(unsaved)", synced_bp)
-        self.assertIn("[not archived]", synced_bp)
-
-        # Decimal in English title (e.g. 0.5x) must not misparse as prerequisite 02_0.5
-        m_dec = cn._CARD_FILE_RE.match("Lesson02_0.5x_Sampling")
-        self.assertIsNotNone(m_dec)
-        self.assertEqual(cn._normalize_card_id(m_dec.group(1)), "02")
-
-        # Strict --expect-cards with English Lesson spec
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            rc = cn.main([str(en_dir), "--expect-cards", "Lesson 01, Lesson 2", "--json"])
-        self.assertEqual(rc, 1)
-        self.assertIn("Lesson 02 尚未落盘", buf.getvalue())
-
-    def test_malformed_blueprint_warns_and_check_update_is_opt_in(self):
-        bad_dir = self.root / "bad_bp_dir"
+    def test_malformed_blueprint_emits_warning(self):
+        bad_dir = self.root / "异常蓝图目录"
         bad_dir.mkdir()
-        (bad_dir / "00_study_blueprint.md").write_text("# 00 | Empty Table\n\n| Step | Topic |\n|---|---|\n| A | B |\n", encoding="utf-8")
-        (bad_dir / "Lesson01_Intro.md").write_text("# Intro\n", encoding="utf-8")
+        (bad_dir / "00_伴学脉络蓝图.md").write_text("# 00｜空表\n\n| 步骤 | 主题 |\n|---|---|\n| 甲 | 乙 |\n", encoding="utf-8")
+        (bad_dir / "第01课_导引.md").write_text("# 导引\n", encoding="utf-8")
         errs, warns, _ = cn.check_notes_dir(bad_dir, self.temp)
         self.assertEqual(errs, [])
         self.assertTrue(any("未识别到有效计划课次行" in w for w in warns))
-
-        with mock.patch.object(cn, "_notify_update") as notify, \
-             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(cn.main([str(bad_dir), "--temp-dir", str(self.temp)]), 0)
-            notify.assert_not_called()
-            self.assertEqual(cn.main([str(bad_dir), "--temp-dir", str(self.temp), "--check-update", "--json"]), 0)
-            notify.assert_not_called()
-            self.assertEqual(cn.main([str(bad_dir), "--temp-dir", str(self.temp), "--check-update"]), 0)
-            notify.assert_called_once()
 
 
 if __name__ == "__main__":
