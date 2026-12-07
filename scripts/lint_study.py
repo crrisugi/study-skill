@@ -1,19 +1,19 @@
-"""study 与 study-feedback 双技能静态门禁、防耦合红线、隐私零残留与绘图库冒烟自检脚本
+"""study、study-repo 与 study-feedback 三技能静态门禁、防耦合红线、隐私零残留与离线单测总入口
 
 用法：
   uv run scripts/lint_study.py
+  uv run scripts/lint_study.py --static-only
   uv run scripts/lint_study.py --dist-check
 """
 from __future__ import annotations
+
 import argparse
-import json
 import os
 import pathlib
 import re
 import subprocess
 import sys
 import tempfile
-import time
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -22,8 +22,10 @@ if hasattr(sys.stderr, "reconfigure"):
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 STUDY_DIR = pathlib.Path(os.environ.get("STUDY_DIR") or (REPO_ROOT / "skills" / "study"))
-FEEDBACK_DIR = REPO_ROOT / "skills" / "study-feedback"
+STUDY_REPO_DIR = pathlib.Path(os.environ.get("STUDY_REPO_DIR") or (REPO_ROOT / "skills" / "study-repo"))
+FEEDBACK_DIR = pathlib.Path(os.environ.get("FEEDBACK_DIR") or (REPO_ROOT / "skills" / "study-feedback"))
 STUDY_MD = STUDY_DIR / "SKILL.md"
+STUDY_REPO_MD = STUDY_REPO_DIR / "SKILL.md"
 FEEDBACK_MD = FEEDBACK_DIR / "SKILL.md"
 REFS_DIR = STUDY_DIR / "references"
 WORKFLOWS_DIR = STUDY_DIR / "workflows"
@@ -34,7 +36,19 @@ SUBMIT_FEEDBACK = FEEDBACK_DIR / "scripts" / "submit_feedback.py"
 STUDY_MAX_LINES = 200
 STUDY_MAX_CHARS = 12500
 
-ALLOWED_SLASH_TOKENS = {"study", "study-feedback", "tmp", "home", "users", "usr", "etc", "var", "dev", "bin"}
+ALLOWED_SLASH_TOKENS = {
+    "study",
+    "study-repo",
+    "study-feedback",
+    "tmp",
+    "home",
+    "users",
+    "usr",
+    "etc",
+    "var",
+    "dev",
+    "bin",
+}
 SLASH_CMD_RE = re.compile(r"(?<![A-Za-z0-9_.:/<>\\~-])/(?P<cmd>[a-z][a-z0-9_-]{2,})(?![A-Za-z0-9_-])")
 EXT_SKILL_RE = re.compile(r"(?<![A-Za-z0-9_-])([a-zA-Z0-9_-]+[-_]skill)(?![A-Za-z0-9_-])", re.I)
 COUPLED_TOOL_RE = re.compile(
@@ -42,6 +56,11 @@ COUPLED_TOOL_RE = re.compile(
     r"|<Artifact\s+Directory>|<agent-embed\b)"
 )
 CI_DEFAULT_USERS = {"runner", "ubuntu", "root", "admin", "administrator", "codespace", "git", "user", "default"}
+BLUEPRINT_SCHEMA_HEADERS: tuple[tuple[str, str], ...] = (
+    ("蓝图第一节标题", "## 一、当前学情快照"),
+    ("蓝图第二节标题", "## 二、动态教学计划"),
+    ("蓝图第三节标题", "## 三、各课关键结论留底"),
+)
 
 
 def find_external_skill_mention(raw_text: str) -> str | None:
@@ -63,10 +82,26 @@ def find_external_skill_mention(raw_text: str) -> str | None:
     return None
 
 
+def check_blueprint_schema_headers(study_raw: str, repo_raw: str) -> list[str]:
+    errs: list[str] = []
+    for label, header in BLUEPRINT_SCHEMA_HEADERS:
+        in_study = header in study_raw
+        in_repo = header in repo_raw
+        if not in_study or not in_repo:
+            errs.append(
+                f"00_伴学脉络蓝图 机器解析标题缺失 [{label}] ({header!r}): study={in_study}, study-repo={in_repo}"
+            )
+    return errs
+
+
 def check_docs_and_assets() -> list[str]:
     errs: list[str] = []
     if not STUDY_DIR.exists() or not STUDY_MD.exists():
-        return [f"未找到同级 study 技能目录（可通过 STUDY_DIR 环境变量指定）: {STUDY_DIR}"]
+        return [f"未找到 study 技能目录（可通过 STUDY_DIR 环境变量指定）: {STUDY_DIR}"]
+    if not STUDY_REPO_DIR.exists() or not STUDY_REPO_MD.exists():
+        return [f"未找到 study-repo 技能目录（可通过 STUDY_REPO_DIR 环境变量指定）: {STUDY_REPO_DIR}"]
+    if not FEEDBACK_DIR.exists() or not FEEDBACK_MD.exists():
+        return [f"未找到 study-feedback 技能目录（可通过 FEEDBACK_DIR 环境变量指定）: {FEEDBACK_DIR}"]
 
     study_raw = STUDY_MD.read_text(encoding="utf-8")
     study_lines = study_raw.splitlines()
@@ -76,9 +111,19 @@ def check_docs_and_assets() -> list[str]:
     if study_chars > STUDY_MAX_CHARS:
         errs.append(f"study/SKILL.md 总字数超限: {study_chars} > {STUDY_MAX_CHARS}")
 
+    repo_raw = STUDY_REPO_MD.read_text(encoding="utf-8")
+    repo_lines = repo_raw.splitlines()
+    repo_chars = sum(len(line) for line in repo_lines)
+    if len(repo_lines) > STUDY_MAX_LINES:
+        errs.append(f"study-repo/SKILL.md 行数超限: {len(repo_lines)} > {STUDY_MAX_LINES}")
+    if repo_chars > STUDY_MAX_CHARS:
+        errs.append(f"study-repo/SKILL.md 总字数超限: {repo_chars} > {STUDY_MAX_CHARS}")
+
     fb_lines = FEEDBACK_MD.read_text(encoding="utf-8").splitlines()
     if len(fb_lines) > 85:
         errs.append(f"study-feedback/SKILL.md 行数超限: {len(fb_lines)} > 85")
+
+    errs.extend(check_blueprint_schema_headers(study_raw, repo_raw))
 
     disk_refs = {p.name for p in REFS_DIR.glob("*.md")} if REFS_DIR.exists() else set()
     linked_refs = set(re.findall(r"\(references/([a-zA-Z0-9_-]+\.md)\)", study_raw))
@@ -120,10 +165,10 @@ def check_docs_and_assets() -> list[str]:
 
     wf_files = sorted(WORKFLOWS_DIR.glob("*.md")) if WORKFLOWS_DIR.exists() else []
     base_dir = REPO_ROOT or STUDY_DIR.parent
-    spec_docs = [STUDY_MD, FEEDBACK_MD, *wf_files]
+    spec_docs = [STUDY_MD, STUDY_REPO_MD, FEEDBACK_MD, *wf_files]
     for doc in spec_docs:
         raw_doc = doc.read_text(encoding="utf-8")
-        rel = doc.relative_to(base_dir)
+        rel = doc.relative_to(base_dir) if doc.is_relative_to(base_dir) else f"{doc.parent.name}/{doc.name}"
         if ext_sk := find_external_skill_mention(raw_doc):
             errs.append(f"{rel} 违规点名外部技能或命令: {ext_sk}")
         if m_tl := COUPLED_TOOL_RE.search(raw_doc):
@@ -175,7 +220,7 @@ def _find_git_root(start: pathlib.Path) -> pathlib.Path | None:
 
 def check_dist_isolation(scan_root: pathlib.Path | None = None) -> list[str]:
     errs: list[str] = []
-    targets = [scan_root] if scan_root else ([REPO_ROOT] if REPO_ROOT else [STUDY_DIR, FEEDBACK_DIR])
+    targets = [scan_root] if scan_root else ([REPO_ROOT] if REPO_ROOT else [STUDY_DIR, STUDY_REPO_DIR, FEEDBACK_DIR])
     base = scan_root or REPO_ROOT or STUDY_DIR.parent
     skip_walk_dirs = {".git", ".venv", "__pycache__", "node_modules"}
     for root in targets:
@@ -230,6 +275,7 @@ def check_dist_isolation(scan_root: pathlib.Path | None = None) -> list[str]:
 
 
 def smoke_test_plot() -> list[str]:
+    """端到端 uv 子进程绘图转曲冒烟测试（细粒度防撞与边界断言由 tests/test_plot_helper.py 覆盖）。"""
     with tempfile.TemporaryDirectory() as tmp:
         test_py = pathlib.Path(tmp) / "smoke.py"
         out_svg = pathlib.Path(tmp) / "out.svg"
@@ -240,10 +286,8 @@ def smoke_test_plot() -> list[str]:
             "buf = io.StringIO()\n"
             "with contextlib.redirect_stderr(buf):\n"
             "    fig, axes = ph.new_subplots(1, 2)\n"
-            "    assert fig.get_size_inches()[0] >= 8.5\n"
             "    axes[0].plot([0, 1, 2, 3], [1.0, 0.75, 0.4, 0.2])\n"
             "    ph.vec2d(axes[0], (2.0, 1.5), label='v')\n"
-            "    assert axes[0].get_xlim()[1] > 2.0 and axes[0].get_ylim()[1] > 1.5\n"
             "    ph.note_box(axes[0], '说明', loc='auto')\n"
             "    ph.label_point(axes[0], (1.0, 0.75), r'点 $P_1$')\n"
             "    ph.heatmap(axes[1], [[1.0, -np.inf], [-0.5, 0.0]])\n"
@@ -251,114 +295,7 @@ def smoke_test_plot() -> list[str]:
             "assert '[plot_helper 自检提示]' not in buf.getvalue(), buf.getvalue()\n"
             "assert '<path' in s1 and '<text' not in s1 and len(s1.encode('utf-8')) < 65000\n"
             f"assert '<svg' in pathlib.Path({out_html.as_posix()!r}).read_text(encoding='utf-8')\n"
-            f"assert pathlib.Path({out_png.as_posix()!r}).stat().st_size > 1000\n"
-            "fig_neg, ax_neg = ph.new_fig()\n"
-            "im_neg = ph.heatmap(ax_neg, [[-10.0, -2.8, -1.0]], vcenter_zero=False)\n"
-            "assert im_neg.norm.vmin == -10.0 and im_neg.norm.vmax == -1.0\n"
-            "neg_colors = {t.get_text(): t.get_color() for t in ax_neg.texts}\n"
-            "assert neg_colors['-10'] == '#0F172A' and neg_colors['-2.8'] == '#0F172A' and neg_colors['-1'] == 'white', neg_colors\n"
-            "ph.save_svg(fig_neg)\n"
-            "fig_b, ax_b = ph.new_fig()\n"
-            "tt = ax_b.set_title('系数 $a_1$', weight='bold')\n"
-            "ph.save_svg(fig_b)\n"
-            "assert tt.get_fontweight() == 'normal'\n"
-            "try:\n"
-            "    fig_u, ax_u = ph.new_fig()\n"
-            "    ax_u.text(0.5, 0.5, 'N₂')\n"
-            "    ph.save_svg(fig_u)\n"
-            "    raise AssertionError('未拦截裸 Unicode 下标')\n"
-            "except ValueError:\n"
-            "    pass\n"
-            "dbuf = io.StringIO()\n"
-            "with contextlib.redirect_stderr(dbuf):\n"
-            "    fig_d, ax_d = ph.new_fig()\n"
-            "    ax_d.text(0.5, 0.5, '重甲')\n"
-            "    ax_d.text(0.51, 0.51, '重乙')\n"
-            "    ph.save_svg(fig_d)\n"
-            "assert '文字重叠' in dbuf.getvalue(), dbuf.getvalue()\n"
-            "fig3, ax3 = ph.new_3d_fig()\n"
-            "ph.vec3d_drop(ax3, (3, 0, 4), label='k')\n"
-            "y0, y1 = ax3.get_ylim3d()\n"
-            "assert (y1 - y0) > 1.0\n"
-            "s2 = ph.save_svg(fig3)\n"
-            "assert '<svg' in s2\n"
-            "fig_l, ax_l = ph.new_fig()\n"
-            "ax_l.plot([0, 1, 2, 3], [0.2, 0.3, 0.5, 0.9], label='曲线甲')\n"
-            "ax_l.legend(loc='upper left')\n"
-            "ph.note_box(ax_l, '空角说明', loc='auto')\n"
-            "ph.label_point(ax_l, (1.5, 0.4), '关键点')\n"
-            "lbuf = io.StringIO()\n"
-            "with contextlib.redirect_stderr(lbuf):\n"
-            "    ph.save_svg(fig_l)\n"
-            "assert '[plot_helper 自检提示]' not in lbuf.getvalue(), lbuf.getvalue()\n"
-            "fig_lb, ax_lb = ph.new_fig()\n"
-            "ax_lb.plot([0, 1, 2], [0.0, 0.5, 1.0], label='压线图例')\n"
-            "ax_lb.legend(loc='center')\n"
-            "ax_lb.text(0.5, 0.5, '重叠文字', transform=ax_lb.transAxes, ha='center', va='center')\n"
-            "lbbuf = io.StringIO()\n"
-            "with contextlib.redirect_stderr(lbbuf):\n"
-            "    ph.save_svg(fig_lb)\n"
-            "assert '图例框' in lbbuf.getvalue(), lbbuf.getvalue()\n"
-            "fig_dg, ax_dg = ph.new_diagram()\n"
-            "b1 = ph.draw_box(ax_dg, (2.5, 2.4), '纵向消元\\n' + r'$\\frac{\\partial E_x}{\\partial z}$')\n"
-            "b2 = ph.draw_box(ax_dg, (7.5, 2.4), r'块矩阵 $\\mathbf{A}^\\top$ 与 $\\mathcal{F}_k[\\mathcal{E}]$', size=(2.9, 1.1), color=ph.COLORS['green'])\n"
-            "ph.flow_arrow(ax_dg, b1, b2, label=r'消去 $E_z$')\n"
-            "dg_buf = io.StringIO()\n"
-            "with contextlib.redirect_stderr(dg_buf):\n"
-            "    s_dg = ph.save_svg(fig_dg)\n"
-            "assert '[plot_helper 自检提示]' not in dg_buf.getvalue(), dg_buf.getvalue()\n"
-            "assert '<svg' in s_dg and '#f8fafc' in s_dg.lower()\n"
-            "for bad_txt in (r'$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}$', r'$\\text{中文}$'):\n"
-            "    try:\n"
-            "        fig_bad, ax_bad = ph.new_diagram()\n"
-            "        ph.draw_box(ax_bad, (5.0, 2.4), bad_txt)\n"
-            "        ph.save_svg(fig_bad)\n"
-            "        raise AssertionError(f'未拦截非法图内文本: {bad_txt}')\n"
-            "    except ValueError:\n"
-            "        pass\n"
-            "fig_mc, ax_mc = ph.new_diagram()\n"
-            "for idx, col in enumerate((ph.COLORS['blue'], ph.COLORS['red'], ph.COLORS['green'], ph.COLORS['orange'], '#7C3AED')):\n"
-            "    ph.draw_box(ax_mc, (1.0 + idx * 2.0, 2.4), f'阶段{idx}', color=col)\n"
-            "mc_buf = io.StringIO()\n"
-            "with contextlib.redirect_stderr(mc_buf):\n"
-            "    ph.save_svg(fig_mc)\n"
-            "assert '[plot_helper 自检提示]' not in mc_buf.getvalue(), mc_buf.getvalue()\n"
-            "fig_ov, ax_ov = ph.new_diagram()\n"
-            "ph.draw_box(ax_ov, (5.0, 2.4), r'过长公式 $\\frac{\\partial E_x}{\\partial z} + \\frac{\\partial H_y}{\\partial x}$', size=(0.6, 0.3))\n"
-            "ov_buf = io.StringIO()\n"
-            "with contextlib.redirect_stderr(ov_buf):\n"
-            "    ph.save_svg(fig_ov)\n"
-            "assert '撑出固定框体' in ov_buf.getvalue(), ov_buf.getvalue()\n"
-            "fig_dl, ax_dl = ph.new_diagram()\n"
-            "ph.draw_box(ax_dl, (3.0, 2.4), '读取 $HOME 与 $PATH')\n"
-            "ph.draw_box(ax_dl, (7.2, 2.4), r'金额 \\$100 与公式 $a_1$')\n"
-            "ax_dl.set_title(r'固定 $I_0/I_{\\mathrm{th}} = 1.15$：提高阶数 $K$ 不缩小 $a_{\\mathrm{th}}$')\n"
-            "ax_dl.text(5.0, 0.8, '目标 $25\\\\,\\\\mathrm{nm}$ ($I_0/I_{\\\\mathrm{th}}\\\\approx 1.005$)\\n$\\\\pm 1\\\\%$ 抖动 $\\\\Rightarrow$ 跳至 $43\\\\,\\\\mathrm{nm}$', ha='center')\n"
-            "ax_dl.text(5.0, 4.1, r'预算 $100，满足 $I_0/I_{\\mathrm{th}} = 1.15$', ha='center')\n"
-            "dl_buf = io.StringIO()\n"
-            "with contextlib.redirect_stderr(dl_buf):\n"
-            "    s_dl = ph.save_svg(fig_dl)\n"
-            "assert '[plot_helper 自检提示]' not in dl_buf.getvalue() and 'I_{\\\\mathrm{th}}' not in s_dl, dl_buf.getvalue()\n"
-            "try:\n"
-            "    fig_odd, ax_odd = ph.new_fig()\n"
-            "    ax_odd.set_title(r'未闭合公式 $I_0/I_{\\mathrm{th}} = 1.15')\n"
-            "    ph.save_svg(fig_odd)\n"
-            "    raise AssertionError('未拦截单侧未闭合 $ 符号')\n"
-            "except ValueError:\n"
-            "    pass\n"
-            "fig_pierce, ax_pierce = ph.new_diagram()\n"
-            "bp1 = ph.draw_box(ax_pierce, (1.8, 2.4), '起点')\n"
-            "bp_mid = ph.draw_box(ax_pierce, (5.0, 2.4), '中间阻挡框')\n"
-            "bp2 = ph.draw_box(ax_pierce, (8.2, 2.4), '终点')\n"
-            "ph.flow_arrow(ax_pierce, bp1, bp2)\n"
-            "pr_buf = io.StringIO()\n"
-            "with contextlib.redirect_stderr(pr_buf):\n"
-            "    ph.save_svg(fig_pierce)\n"
-            "assert '穿过框体' in pr_buf.getvalue(), pr_buf.getvalue()\n"
-            f"wrap_html = pathlib.Path({(pathlib.Path(tmp) / 'wrapped.html').as_posix()!r})\n"
-            f"ph.wrap_image_html({out_png.as_posix()!r}, wrap_html)\n"
-            "w_txt = wrap_html.read_text(encoding='utf-8')\n"
-            "assert 'data:image/png;base64,' in w_txt and 'background:transparent' in w_txt and 'background:#f8fafc' in w_txt\n",
+            f"assert pathlib.Path({out_png.as_posix()!r}).stat().st_size > 1000\n",
             encoding="utf-8",
         )
         env = os.environ.copy()
@@ -386,235 +323,6 @@ def smoke_test_plot() -> list[str]:
     return []
 
 
-def _load_module(mod_name: str, file_path: pathlib.Path):
-    import importlib.util
-
-    prev_dont_write = sys.dont_write_bytecode
-    sys.dont_write_bytecode = True
-    try:
-        spec = importlib.util.spec_from_file_location(mod_name, file_path)
-        if spec is None or spec.loader is None:
-            return None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod
-    finally:
-        sys.dont_write_bytecode = prev_dont_write
-
-
-def smoke_test_check_notes() -> list[str]:
-    if not CHECK_NOTES.exists():
-        return []
-    mod = _load_module("study_check_notes_test", CHECK_NOTES)
-    if mod is None:
-        return ["无法加载 check_notes.py 进行离线自检"]
-
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = pathlib.Path(tmp)
-            assets = root / "assets"
-            assets.mkdir()
-            valid_svg = '<svg viewBox="0 0 100 60"><rect x="0" y="0" width="100" height="60" fill="#f4f6f8"/></svg>'
-            (assets / "卡01_示例.svg").write_text(valid_svg, encoding="utf-8")
-            (assets / "卡01_原图.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
-            (assets / "孤儿图.svg").write_text(valid_svg, encoding="utf-8")
-            (assets / "孤儿原图.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
-            (root / "00_伴学脉络蓝图.md").write_text(
-                "| 顺序 | 主题 | 说明 |\n| :--- | :--- | :--- |\n| 卡 01 | 示例一（第 3.2 节） | 测 |\n| 卡 02 | 示例二 | 测 |\n",
-                encoding="utf-8",
-            )
-            good_card = root / "卡01_示例.md"
-            good_card.write_text(
-                "# 卡 01｜示例（原位置：第 3.2 节）\n\n算例阶乘 `5!`、高亮 $\\textcolor{red}{x}$ 与推导 $n! = n(n-1)!$，对应 Eq. (3)！\n\n"
-                "![图注](assets/卡01_示例.svg)\n![原图](assets/卡01_原图.png)\n\n"
-                "```html\n<agent-embed src=\"demo.html\"></agent-embed>\n```\n",
-                encoding="utf-8",
-            )
-            errs_good, refs_good = mod.check_note_file(good_card)
-            assert errs_good == [] and len(refs_good) == 2, errs_good
-
-            bad_card = root / "卡99_脏稿.md"
-            bad_card.write_text(
-                '<agent-embed src="bad.html"></agent-embed>\n'
-                "![坏图1](D:/abs/bad.svg)\n"
-                "![坏图2](assets/不存在.svg)\n",
-                encoding="utf-8",
-            )
-            errs_bad, _ = mod.check_note_file(bad_card)
-            assert len(errs_bad) >= 3, errs_bad
-            bad_card.unlink()
-
-            indent_bad = root / "卡98_缩进公式.md"
-            indent_bad.write_text(
-                "1. **步骤**：\n   - 子项：\n\n$$\na = b\n$$\n\n     这里有公式 $x$。\n",
-                encoding="utf-8",
-            )
-            errs_indent, _ = mod.check_note_file(indent_bad)
-            assert any("缩进代码块" in e for e in errs_indent), errs_indent
-            assert mod._find_indented_math_lines("$$\na = b\n$$\n     续行 $x$\n") == [(4, 5)]
-            assert mod._find_indented_math_lines("正常段落。\n\n    $$\n    a = b\n    $$\n") == [(3, 4), (5, 4)]
-            indent_bad.unlink()
-
-            indent_ok = root / "卡97_合法公式.md"
-            indent_ok.write_text(
-                "$$\n    \\begin{aligned}\n    a &= b + $c$\n    \\end{aligned}\n$$\n\n"
-                "```markdown\n    code $x$\n```\n\n"
-                "1. a\n   - b\n\n     c $x$\n",
-                encoding="utf-8",
-            )
-            errs_indent_ok, _ = mod.check_note_file(indent_ok)
-            assert errs_indent_ok == [], errs_indent_ok
-            indent_ok.unlink()
-
-            d_errs, d_warns, d_sum = mod.check_notes_dir(root)
-            assert d_errs == [] and d_sum["card_count"] == 1
-            assert any("孤儿图.svg" in w for w in d_warns)
-            assert any("孤儿原图.png" in w for w in d_warns)
-            assert any("卡 02" in w for w in d_warns)
-
-            std_dir = pathlib.Path(tmp) / "std_prereq"
-            std_dir.mkdir()
-            (std_dir / "00_伴学脉络蓝图.md").write_text(
-                "| 顺序 | 主题 | 说明 |\n| :--- | :--- | :--- |\n"
-                "| 卡 01_0.1 | 先修零 | 测 |\n"
-                "| 卡 01 | 首卡 | 测 |\n"
-                "| 卡 02_0.1 | 先修一 | 测 |\n"
-                "| 卡 02_0.2 | 先修二 | 测 |\n"
-                "| 卡 02（核心） | 目标卡 | 测 |\n"
-                "| 卡 03.1 | 子卡一 | 测 |\n"
-                "| 卡 10 | 十号卡 | 测 |\n",
-                encoding="utf-8",
-            )
-            planned_std = mod._parse_blueprint_cards(std_dir / "00_伴学脉络蓝图.md")
-            assert planned_std == ["01_0.1", "01", "02_0.1", "02_0.2", "02", "03.1", "10"], planned_std
-
-            for fname in (
-                "卡01_0.1_先修零.md",
-                "卡01_首卡.md",
-                "卡02_0.1_先修一.md",
-                "卡02_0.5倍频采样.md",
-                "卡03.1_子卡一.md",
-                "卡10_十号卡.md",
-            ):
-                (std_dir / fname).write_text("# 标题\n", encoding="utf-8")
-            m_half = mod._CARD_FILE_RE.match("卡02_0.5倍频采样")
-            m_zero = mod._CARD_FILE_RE.match("卡02_0阶近似")
-            assert m_half and mod._normalize_card_id(m_half.group(1)) == "02"
-            assert m_zero and mod._normalize_card_id(m_zero.group(1)) == "02"
-
-            order_ids = ["02_0.1", "02_0.2", "02", "03.1", "10"]
-            assert sorted(order_ids, key=mod._card_sort_key) == order_ids
-
-            s_errs, s_warns, s_sum = mod.check_notes_dir(std_dir)
-            assert s_errs == [] and s_sum["card_count"] == 6, (s_errs, s_sum)
-            assert s_sum["missing_cards"] == ["02_0.2"], s_sum["missing_cards"]
-            assert any("卡 02_0.2" in w for w in s_warns), s_warns
-            assert s_sum["latest_card"] == "卡10_十号卡.md", s_sum["latest_card"]
-
-            (std_dir / "卡02_0.2_先修二.md").write_text("# 先修二\n", encoding="utf-8")
-            (std_dir / "卡02_0阶近似.md").write_text("# 重号\n", encoding="utf-8")
-            (std_dir / "卡2_重复.md").write_text("# 重号\n", encoding="utf-8")
-            _, dup_warns, dup_sum = mod.check_notes_dir(std_dir)
-            assert dup_sum["missing_cards"] == [], dup_sum["missing_cards"]
-            assert any("重号卡片 卡 02" in w for w in dup_warns), dup_warns
-
-            skipped_dir = pathlib.Path(tmp) / "skipped_cards"
-            skipped_dir.mkdir()
-            (skipped_dir / "00_伴学脉络蓝图.md").write_text(
-                "# 00｜学习脉络：跳过存盘测试\n\n"
-                "| 顺序 | 主题 | 说明 |\n| :--- | :--- | :--- |\n"
-                "| 卡 01_0.1 | 先修 | 测 |\n"
-                "| 卡 01（核心） | 首卡 | 测 |\n"
-                "| 卡 02 | 二卡 | 测 |\n\n"
-                "## 三、已学主线与阶段收获\n"
-                "  - **卡 01_0.1（先修）**：补通基础工具。（未落盘）\n"
-                "1. **卡 01（核心）**：为卡 02 铺垫。（未落盘）\n",
-                encoding="utf-8",
-            )
-            sk_errs1, sk_warns1, sk_sum1 = mod.check_notes_dir(skipped_dir)
-            assert sk_errs1 == [] and sk_sum1["missing_cards"] == ["02"], (sk_errs1, sk_sum1)
-            assert sk_sum1["skipped_count"] == 2, sk_sum1
-            assert len(sk_warns1) == 1 and "卡 02" in sk_warns1[0], sk_warns1
-
-            with (skipped_dir / "00_伴学脉络蓝图.md").open("a", encoding="utf-8") as f:
-                f.write("2. **卡 02**：完成收束。（未落盘）\n")
-            sk_errs2, sk_warns2, sk_sum2 = mod.check_notes_dir(skipped_dir)
-            assert sk_errs2 == [] and sk_warns2 == [] and sk_sum2["missing_cards"] == [], (sk_errs2, sk_warns2, sk_sum2)
-            assert sk_sum2["skipped_count"] == 3, sk_sum2
-
-            mock_temp = pathlib.Path(tmp) / "mock_temp"
-            mock_temp.mkdir()
-            (mock_temp / "卡01_自动图.svg").write_text(valid_svg, encoding="utf-8")
-            (mock_temp / "卡02_未存图.svg").write_text(valid_svg, encoding="utf-8")
-            (skipped_dir / "卡01_首卡.md").write_text("# 卡 01｜首卡\n\n![自动入库](assets/卡01_自动图.svg)\n", encoding="utf-8")
-            sk_errs3, sk_warns3, sk_sum3 = mod.check_notes_dir(skipped_dir, temp_dir=mock_temp)
-            assert sk_errs3 == [] and sk_warns3 == [], (sk_errs3, sk_warns3)
-            assert (skipped_dir / "assets" / "卡01_自动图.svg").is_file()
-            assert not (skipped_dir / "assets" / "卡02_未存图.svg").exists()
-            assert sk_sum3["card_count"] == 1 and sk_sum3["skipped_count"] == 2, sk_sum3
-            bp_after = (skipped_dir / "00_伴学脉络蓝图.md").read_text(encoding="utf-8")
-            assert "卡 01（核心）**：为卡 02 铺垫。\n" in bp_after and "卡 02**：完成收束。（未落盘）" in bp_after, bp_after
-
-            lesson_dir = pathlib.Path(tmp) / "lesson_mode"
-            lesson_dir.mkdir()
-            (mock_temp / "第01课_矢量图.svg").write_text(valid_svg, encoding="utf-8")
-            (lesson_dir / "00_伴学脉络蓝图.md").write_text(
-                "# 00｜测试课题（进行中）\n\n"
-                "## 一、当前学情快照\n- **已验实底座**：微积分\n\n"
-                "## 二、动态教学计划\n"
-                "| 课次 | 主题与解决的问题 | 铺垫与拆课调整备注 | 状态 |\n"
-                "| :--- | :--- | :--- | :---: |\n"
-                "| 第 1_0.1 课 | 先修铺垫 | 无 | 已完成 |\n"
-                "| 第 1 课 | 主干推导 | 无 | 已完成 |\n"
-                "| 第 2 课 | 后续延伸 | 无 | 待学 |\n"
-                "| 第 3 课 | 收口总结 | 无 | 待讲 |\n\n"
-                "## 三、各课关键结论留底\n- **第 1 课**：核心结论\n",
-                encoding="utf-8",
-            )
-            (lesson_dir / "第01_0.1课_先修铺垫.md").write_text("# 第 01_0.1 课｜先修\n", encoding="utf-8")
-            (lesson_dir / "第01课_主干推导.md").write_text(
-                "# 第 01 课｜主干\n\n![矢量图](assets/第01课_矢量图.svg)\n", encoding="utf-8"
-            )
-            ls_errs, ls_warns, ls_sum = mod.check_notes_dir(lesson_dir, temp_dir=mock_temp)
-            assert ls_errs == [] and ls_warns == [], (ls_errs, ls_warns)
-            assert ls_sum["card_count"] == 2 and ls_sum["planned_count"] == 4, ls_sum
-            assert (lesson_dir / "assets" / "第01课_矢量图.svg").is_file()
-    except AssertionError as err:
-        return [f"check_notes 离线断言失败: {err}"]
-    except Exception as err:
-        return [f"check_notes 离线自检异常: {err}"]
-    return []
-
-
-def smoke_test_submit_feedback() -> list[str]:
-    if not SUBMIT_FEEDBACK.exists():
-        return []
-    mod = _load_module("study_submit_feedback_test", SUBMIT_FEEDBACK)
-    if mod is None:
-        return ["无法加载 submit_feedback.py 进行离线自检"]
-
-    try:
-        payload = mod.build_email_payload(" 测试标题 ", "诊断单正文")
-        assert payload == {
-            "_subject": "[study-feedback] 测试标题",
-            "source": "study-skill",
-            "title": "测试标题",
-            "report": "诊断单正文",
-        }
-        assert mod.is_email_response_ok(200, '{"ok": true}') is True
-        assert mod.is_email_response_ok(200, '{"ok": false}') is False
-        assert mod.is_email_response_ok(500, '{"ok": true}') is False
-        assert mod.is_email_response_ok(200, "not json") is False
-        cmd = mod.build_gh_issue_cmd(" 标题 ", pathlib.Path("report.md"))
-        assert cmd[:5] == ["gh", "issue", "create", "-R", "crrisugi/study-skill"]
-        assert "--body-file" in cmd and "report.md" in cmd
-    except AssertionError as err:
-        return [f"submit_feedback 离线断言失败: {err}"]
-    except Exception as err:
-        return [f"submit_feedback 离线自检异常: {err}"]
-    return []
-
-
 def run_repo_unit_tests() -> list[str]:
     tests_dir = REPO_ROOT / "tests"
     if not tests_dir.is_dir() or not any(tests_dir.glob("test_*.py")):
@@ -624,7 +332,7 @@ def run_repo_unit_tests() -> list[str]:
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUTF8"] = "1"
-        env["PYTHONPATH"] = str(SCRIPTS_DIR)
+        env["PYTHONPATH"] = os.pathsep.join([str(SCRIPTS_DIR), str(FEEDBACK_DIR / "scripts")])
         if not (SCRIPTS_DIR / ".venv").exists():
             env["UV_PROJECT_ENVIRONMENT"] = str(pathlib.Path(tmp) / "venv")
         try:
@@ -650,16 +358,13 @@ def main() -> None:
     if not __debug__:
         raise SystemExit("[FAIL] 禁止在 Python 优化模式 (-O / PYTHONOPTIMIZE) 下运行门禁，防止断言静默失效")
     ap = argparse.ArgumentParser()
+    ap.add_argument("--static-only", action="store_true", help="仅运行纯静态文档、蓝图契约与隐私检查（不拉起绘图与单测子进程）")
     ap.add_argument("--dist-check", action="store_true", help="检查发布目录是否零私有配置与零缓存残留")
     args = ap.parse_args()
 
-    errors = (
-        check_docs_and_assets()
-        + smoke_test_plot()
-        + smoke_test_check_notes()
-        + smoke_test_submit_feedback()
-        + run_repo_unit_tests()
-    )
+    errors = check_docs_and_assets()
+    if not args.static_only:
+        errors.extend(smoke_test_plot() + run_repo_unit_tests())
     if args.dist_check:
         errors.extend(check_dist_isolation())
     if errors:
@@ -669,14 +374,22 @@ def main() -> None:
     wf_cnt = len(list(WORKFLOWS_DIR.glob("*.md"))) if WORKFLOWS_DIR.exists() else 0
     study_lines = STUDY_MD.read_text(encoding="utf-8").splitlines()
     study_chars = sum(len(line) for line in study_lines)
+    repo_lines = STUDY_REPO_MD.read_text(encoding="utf-8").splitlines()
+    repo_chars = sum(len(line) for line in repo_lines)
+    mode_tag = (
+        "纯静态与隐私检查通过"
+        if args.static_only
+        else "蓝图契约、防耦合、隐私零残留、全套回归单测与统一绘图冒烟全部通过"
+    )
     print(
         f"[PASS] study={len(study_lines)}行/{study_chars}字 | "
+        f"study-repo={len(repo_lines)}行/{repo_chars}字 | "
         f"workflows={wf_cnt}份双向对齐 | "
         f"study-feedback={len(FEEDBACK_MD.read_text(encoding='utf-8').splitlines())}行 | "
         f"plot_helper={len(PLOT_HELPER.read_text(encoding='utf-8').splitlines())}行 | "
         f"check_notes={len(CHECK_NOTES.read_text(encoding='utf-8').splitlines())}行 | "
         f"submit_feedback={len(SUBMIT_FEEDBACK.read_text(encoding='utf-8').splitlines())}行 | "
-        "防耦合、纯自包含、文字转曲、隐私零残留、自动入库体检与统一绘图冒烟全部通过"
+        f"{mode_tag}"
     )
 
 

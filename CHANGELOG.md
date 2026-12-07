@@ -5,6 +5,9 @@ All notable changes to `study-skill` will be documented in this file.
 ## [2026-12-07] - 纯中文精修、去 Release 极简化与首页体验重构
 
 ### Added
+- **开源工程代码仓伴学技能 `study-repo` 并支持按需自由选装（`skills/study-repo/SKILL.md`、`README.md`、`tests/test_submit_feedback.py`）**：
+  - 新增独立工程代码仓分步伴学技能 `skills/study-repo`（蓝图默认存目标仓外 `~/.study/repos/` 零污染代码仓、目标仓默认严格只读、运行构建/测试/改码实证须逐项明确授权、沿最小认知主干排课），支持通过 `npx skills add crrisugi/study-skill --skill study-repo` 单装或交互式自由组合选装；
+  - `scripts/lint_study.py` 扩展纳管三技能体量预算、蓝图三栏 H2 契约一致性与宿主私有协议防耦合校验，新增 `--static-only` 秒级静态检查快档；新增 `tests/test_submit_feedback.py` 并补齐 `tests/test_plot_helper.py` 图例避让、框体溢出与穿框防撞回归单测。
 - **公开数理矢量配图样例与常规反馈入口（`assets/demo_nyquist_aliasing.svg`、`.github/ISSUE_TEMPLATE/bug_report.md`）**：
   - 新增由 `plot_helper.py` 实测导出的双栏中英公式全转曲矢量配图样例 `assets/demo_nyquist_aliasing.svg` 及免运行会话即可提交的常规安装/运行问题 Issue 模板 `bug_report.md`；`check_notes.py` 新增对无法识别有效计划课次行的异常蓝图显式核对提醒。
 

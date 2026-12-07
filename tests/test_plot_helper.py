@@ -278,6 +278,57 @@ class PlotHelperTests(unittest.TestCase):
         self.assertIsNotNone(arrow)
         self.assertIn("<svg", ph.save_svg(fig))
 
+    def test_legend_avoidance_and_legend_overlap_audit(self):
+        fig_ok, ax_ok = ph.new_fig()
+        ax_ok.plot([0, 1, 2, 3], [0.2, 0.3, 0.5, 0.9], label="曲线甲")
+        ax_ok.legend(loc="upper left")
+        ph.note_box(ax_ok, "空角说明", loc="auto")
+        ph.label_point(ax_ok, (1.5, 0.4), "关键点")
+        ok_buf = io.StringIO()
+        with contextlib.redirect_stderr(ok_buf):
+            ph.save_svg(fig_ok)
+        self.assertNotIn("[plot_helper 自检提示]", ok_buf.getvalue())
+
+        fig_bad, ax_bad = ph.new_fig()
+        ax_bad.plot([0, 1, 2], [0.0, 0.5, 1.0], label="压线图例")
+        ax_bad.legend(loc="center")
+        ax_bad.text(0.5, 0.5, "重叠文字", transform=ax_bad.transAxes, ha="center", va="center")
+        bad_buf = io.StringIO()
+        with contextlib.redirect_stderr(bad_buf):
+            ph.save_svg(fig_bad)
+        self.assertIn("图例框", bad_buf.getvalue())
+
+    def test_draw_box_rejects_pmatrix_and_detects_overflow_and_piercing(self):
+        for bad_txt in (r"$\begin{pmatrix} a & b \\ c & d \end{pmatrix}$", r"$\text{中文}$"):
+            with self.subTest(bad_txt=bad_txt):
+                fig_bad, ax_bad = ph.new_diagram()
+                ph.draw_box(ax_bad, (5.0, 2.4), bad_txt)
+                with self.assertRaises(ValueError):
+                    ph.save_svg(fig_bad)
+                self.assertFalse(ph.plt.fignum_exists(fig_bad.number))
+
+        fig_ov, ax_ov = ph.new_diagram()
+        ph.draw_box(
+            ax_ov,
+            (5.0, 2.4),
+            r"过长公式 $\frac{\partial E_x}{\partial z} + \frac{\partial H_y}{\partial x}$",
+            size=(0.6, 0.3),
+        )
+        ov_buf = io.StringIO()
+        with contextlib.redirect_stderr(ov_buf):
+            ph.save_svg(fig_ov)
+        self.assertIn("撑出固定框体", ov_buf.getvalue())
+
+        fig_pierce, ax_pierce = ph.new_diagram()
+        bp1 = ph.draw_box(ax_pierce, (1.8, 2.4), "起点")
+        ph.draw_box(ax_pierce, (5.0, 2.4), "中间阻挡框")
+        bp2 = ph.draw_box(ax_pierce, (8.2, 2.4), "终点")
+        ph.flow_arrow(ax_pierce, bp1, bp2)
+        pr_buf = io.StringIO()
+        with contextlib.redirect_stderr(pr_buf):
+            ph.save_svg(fig_pierce)
+        self.assertIn("穿过框体", pr_buf.getvalue())
+
     def test_wrap_raster_bytes_and_escaped_filename(self):
         src = self.root / "中文&图.png"
         data = b"\x89PNG\r\n\x1a\n\x00\xff"

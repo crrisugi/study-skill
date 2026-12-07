@@ -2,7 +2,13 @@
 
 **把公式截图、学术论文、专业教材与工程源码，拆解成“找准真实起点、免翻原件推透、配齐精确矢量图、可跨会话续学归档”的结构化伴学体验。**
 
-本仓库提供独立运行的理工及专业技术通用伴学主技能 **`study`**（零外部技能依赖）与可选的现场失真反馈记录工具 **`study-feedback`**。
+本仓库提供三项彼此独立、**支持按需单装或自由组合**的结构化伴学技能：
+
+| 技能 | 适用场景 | 蓝图与产物落盘 | 对目标目录写边界与执行授权 |
+| :--- | :--- | :--- | :--- |
+| **`study`**（通用推导伴学） | 数理公式截图、学术论文、专业教材、单段算法推导 | 工作区 `./学习伴学/<主题名>/`（结课可按需导出体检通过的独立 Markdown 讲义） | 只读原件不修改；在工作区伴学子目录维护蓝图与讲义 |
+| **`study-repo`**（工程代码仓伴学） | 完整真实代码仓的运作机制、跨模块设计与受控实证 | **目标仓外** `~/.study/repos/<仓库名>/<课题名>/`（默认不导出独立讲义） | **目标仓零污染、默认严格只读**；运行构建/测试/改码实证须逐项明确授权 |
+| **`study-feedback`**（可选反馈工具） | 采集伴学会话中的排课/跳步/交互失真现场并脱敏提报 | 本地预览四要素代码块，经明确确认后可私密发邮箱或提 GitHub Issue | 全程不改动伴学规程正文，未经确认绝不外发 |
 
 ---
 
@@ -24,23 +30,31 @@
 
 ### 1. 安装与升级
 
-**方式一：通过 `skills` CLI 安装（推荐）**
+**方式一：通过 `skills` CLI 按需自由选装（推荐）**
+
+每项技能均可独立运行，不会强制全装：
 
 ```bash
-# 仅安装核心伴学主技能 study（最快体验）
+# 按需单装：仅安装通用推导伴学 study
 npx skills add crrisugi/study-skill --skill study
 
-# 或同时安装 study 与可选反馈工具 study-feedback
+# 按需单装：仅安装工程代码仓伴学 study-repo
+npx skills add crrisugi/study-skill --skill study-repo
+
+# 自由组合（例如同时选装两项伴学技能）
+npx skills add crrisugi/study-skill --skill study --skill study-repo
+
+# 或不带 --skill 启动交互式多选列表，自由勾选需要的技能（含可选的 study-feedback）
 npx skills add crrisugi/study-skill
 
-# 后续检查与同步主分支更新
+# 后续检查与同步已安装技能更新
 npx skills check
 npx skills update
 ```
 
-**方式二：Git 克隆 + 软链（一次拉取同步多宿主）**
+**方式二：Git 克隆 + 按需软链（一次拉取同步多宿主）**
 
-克隆本仓库后，将 `skills/study`（及可选 `skills/study-feedback`）软链至对应 Agent 宿主的技能目录，后续只需在克隆目录执行 `git pull --ff-only` 即可同步全部宿主：
+克隆本仓库后，按需从 `skills/study`、`skills/study-repo`、`skills/study-feedback` 中挑选你需要的子目录软链至对应 Agent 宿主的技能目录，后续只需在克隆目录执行 `git pull --ff-only` 即可同步：
 
 - **Claude Code**：`~/.claude/skills/`（或项目级 `.claude/skills/`）
 - **Antigravity / Gemini**：`~/.gemini/config/skills/`（或工作区 `.agents/skills/`）
@@ -48,17 +62,18 @@ npx skills update
 
 ### 2. 启动伴学（开箱零手动配置）
 
-两份技能均设有显式调用门禁，日常写代码与普通问答**不会误触发**；伴学蓝图与 `~/.study/` 记录均由 Agent 自动建目录维护，无需预先手建任何文件：
+三份技能均设有显式调用门禁，日常写代码与普通问答**不会误触发**；伴学蓝图与 `~/.study/` 记录均由 Agent 自动建目录维护，无需预先手建任何文件：
 
-- **Claude Code / Antigravity / Gemini**：输入 `/study <学习目标或材料路径>`
-- **Codex CLI / IDE**：输入 `$study <学习目标或材料路径>`
-- **其他支持 `SKILL.md` 的 Agent 宿主**：在技能面板显式选用 `study`，或点名要求开启 `study` 系统伴学
+- **Claude Code / Antigravity / Gemini**：输入 `/study <目标>` 或 `/study-repo <学习目标>`
+- **Codex CLI / IDE**：输入 `$study <目标>` 或 `$study-repo <学习目标>`
+- **其他支持 `SKILL.md` 的 Agent 宿主**：在技能面板显式选用 `study` / `study-repo`，或点名开启对应伴学
 
 ```text
 /study 帮我把这页论文推导（或截图）从头顺透：./paper_sec3.pdf
 /study 我想系统学习这本教材目录，先建立全局总图：./book_notes/
 /study 继续学习 ./book_notes/，在此之前先复习前面已学内容
-/study 重温一下已结课的 ./学习伴学/傅里叶光学基础/
+/study-repo 我想搞懂当前仓库从请求入口到结果落盘的核心调用链与状态流转
+/study-repo 继续上次的工程伴学，顺便验证一下缓存失效分支的真实行为
 ```
 
 > **普通网页端 Chatbot 尝鲜边界说明**：若在无本地文件与命令执行权限的纯网页聊天框中直接粘贴 `skills/study/SKILL.md` 正文，仅可体验“前置摸底 + 连贯自包含拆解 + 课后问题卡”对话主循环，不含本地蓝图跨会话续学、Python 矢量绘图与讲义自动体检归档。
@@ -96,9 +111,11 @@ npx skills update
   {
     "profile_path": "~/notes/study/profile.md",
     "friction_pool_path": "~/notes/study/friction_pool.md",
+    "repo_study_dir": "~/.study/repos",
     "ledger_path": "~/notes/study/feedback_pool.md"
   }
   ```
+  > 注：`repo_study_dir` 供 `study-repo` 存放代码仓伴学蓝图，缺省即为目标仓外的 `~/.study/repos`，通常保持仓外路径无需修改。
 
 ### 2. 记录伴学失真反馈（`/study-feedback`）
 
@@ -121,7 +138,8 @@ study-skill/
 │   └── lint_study.py           # 仓库级静态门禁、全文件隐私扫描、绘图冒烟与单测总入口
 ├── tests/                      # 核心 Python 脚本离线回归单测套件（随三端 CI 运行）
 ├── skills/
-│   ├── study/                  # 独立伴学主技能（SKILL.md + 按需 workflows/ + 纯离线 scripts/）
+│   ├── study/                  # 通用推导伴学技能（SKILL.md + 按需 workflows/ + 纯离线 scripts/）
+│   ├── study-repo/             # 工程代码仓分步伴学技能（仓外存盘、默认只读与逐项授权实证，可独立单装）
 │   └── study-feedback/         # 伴学现场反馈记录与提报技能（可选安装）
 └── .github/
     ├── ISSUE_TEMPLATE/         # 伴学失真记录单 + 常规安装/运行问题双模板
