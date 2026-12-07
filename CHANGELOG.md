@@ -9,8 +9,9 @@ All notable changes to `study-skill` will be documented in this file.
   - 新增由 `plot_helper.py` 实测导出的双栏中英公式全转曲矢量配图样例 `assets/demo_nyquist_aliasing.svg` 及免运行会话即可提交的常规安装/运行问题 Issue 模板 `bug_report.md`；`check_notes.py` 新增对无法识别有效计划课次行的异常蓝图显式核对提醒。
 
 ### Changed
-- **主副技能纯中文精修、判题证据加固与跨宿主触发解锁（`skills/study/`、`skills/study-feedback/`）**：
+- **主副技能纯中文精修、单课体量拆细、判题证据加固与跨宿主触发解锁（`skills/study/`、`skills/study-feedback/`）**：
   - 保留 `disable-model-invocation: true` 与 `ADR-02` 无免测豁免红线，解除正文中字面敲入 `/study` 的单一语法限制以兼容各宿主原生显式调用；清理 `1° / 1.1 / 2° / 封存盘 / 双池盲写` 等内部代号并将超长复合句拆为平实短条目；
+  - 排课与开讲前将必要铺垫计入单课范围，跨度过大时在能独立收口处拆细本课并更新蓝图；未跟上且原课容量过大时支持就地收口、余下另排紧邻课次；`workflows/archiving.md` 补入导出前规范非标准课号写法；
   - 明确问题卡聚焦条件扰动、似是而非误推辨析与代码输出预测，合入“只按学习者实际说出的内容判准，未说出的前提严禁代补计入已验实底座，不用客套夸赞代替判断”证据边界；
   - `workflows/plotting.md` 补齐缺 `uv` 环境免中断授课的降级路径；`study-feedback` 先在本地生成四要素代码块并透明披露 Formspree 私密转发与公开 GitHub Issue 的可见性差异；`README.md` 重构为一屏效果速览、30 秒上手与按能力分层的环境说明。
 
