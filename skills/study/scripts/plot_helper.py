@@ -244,6 +244,29 @@ def vec3d_drop(ax, vec, label: str = "", color: str = COLORS["blue"], origin=(0.
         ax.text(ex + 0.05 * (vx or 1.0), ey + 0.05 * (vy or 1.0), ez + 0.06 * (vz or 1.0), label, color=color, weight=w)
 
 
+def _wcag_luminance(rgb: tuple[float, float, float]) -> float:
+    def _lin(c: float) -> float:
+        v = min(max(float(c), 0.0), 1.0)
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+    return 0.2126 * _lin(rgb[0]) + 0.7152 * _lin(rgb[1]) + 0.0722 * _lin(rgb[2])
+
+
+def _best_heatmap_text_color(rgba, dark: str = "#0F172A", light: str = "white") -> str:
+    alpha = min(max(float(rgba[3]), 0.0), 1.0) if len(rgba) >= 4 else 1.0
+    bg_rgb = (
+        alpha * float(rgba[0]) + (1.0 - alpha),
+        alpha * float(rgba[1]) + (1.0 - alpha),
+        alpha * float(rgba[2]) + (1.0 - alpha),
+    )
+    bg_lum = _wcag_luminance(bg_rgb)
+    dark_lum = _wcag_luminance(mcolors.to_rgb(dark))
+    light_lum = _wcag_luminance(mcolors.to_rgb(light))
+    c_dark = (max(bg_lum, dark_lum) + 0.05) / (min(bg_lum, dark_lum) + 0.05)
+    c_light = (max(bg_lum, light_lum) + 0.05) / (min(bg_lum, light_lum) + 0.05)
+    return light if c_light > c_dark else dark
+
+
 def heatmap(ax, data, mask=None, fmt: str = ".2g", vcenter_zero: bool = True, cmap=None):
     arr = np.asarray(data, dtype=float)
     auto_mask = ~np.isfinite(arr)
@@ -276,8 +299,7 @@ def heatmap(ax, data, mask=None, fmt: str = ".2g", vcenter_zero: bool = True, cm
                 t._study_cell_text = True
         elif nrows * ncols <= 36:
             rgba = im.cmap(im.norm(float(arr[r, c])))
-            lum = 0.2126 * float(rgba[0]) + 0.7152 * float(rgba[1]) + 0.0722 * float(rgba[2])
-            txt_c = "white" if lum < 0.52 else "#0F172A"
+            txt_c = _best_heatmap_text_color(rgba)
             t = ax.text(c, r, format(arr[r, c], fmt), ha="center", va="center", color=txt_c, fontsize=9.5)
             t._study_cell_text = True
     return im
@@ -773,7 +795,12 @@ def wrap_image_html(img_path: str | pathlib.Path, html_path: str | pathlib.Path)
     ext = src.suffix.lower()
     mime = "image/svg+xml" if ext == ".svg" else (mimetypes.guess_type(src.name)[0] or "application/octet-stream")
     b64 = base64.b64encode(src.read_bytes()).decode("ascii")
-    body = f'<img src="data:{mime};base64,{b64}" style="max-width:100%; max-height:420px; display:block; margin:0 auto; border-radius:6px;" alt="{html.escape(src.stem, quote=True)}"/>'
+    body = (
+        f'<img src="data:{mime};base64,{b64}" '
+        'style="max-width:100%; max-height:420px; display:block; margin:0 auto; '
+        'padding:6px; box-sizing:border-box; background:#f8fafc; border-radius:6px;" '
+        f'alt="{html.escape(src.stem, quote=True)}"/>'
+    )
     html_str = (
         '<!DOCTYPE html><html><head><meta charset="utf-8"></head>'
         '<body style="margin:0;padding:8px;background:transparent;">\n'

@@ -37,7 +37,10 @@ STUDY_MAX_CHARS = 12500
 ALLOWED_SLASH_TOKENS = {"study", "study-feedback", "tmp", "home", "users", "usr", "etc", "var", "dev", "bin"}
 SLASH_CMD_RE = re.compile(r"(?<![A-Za-z0-9_.:/<>\\~-])/(?P<cmd>[a-z][a-z0-9_-]{2,})(?![A-Za-z0-9_-])")
 EXT_SKILL_RE = re.compile(r"(?<![A-Za-z0-9_-])([a-zA-Z0-9_-]+[-_]skill)(?![A-Za-z0-9_-])", re.I)
-COUPLED_TOOL_RE = re.compile(r"(?<![A-Za-z0-9_])(?:ask_question|write_file|AskUserQuestion|request_user_input)(?![A-Za-z0-9_])")
+COUPLED_TOOL_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_])(?:ask_question|write_file|AskUserQuestion|request_user_input|ArtifactMetadata)(?![A-Za-z0-9_])"
+    r"|<Artifact\s+Directory>|<agent-embed\b)"
+)
 CI_DEFAULT_USERS = {"runner", "ubuntu", "root", "admin", "administrator", "codespace", "git", "user", "default"}
 
 
@@ -124,7 +127,7 @@ def check_docs_and_assets() -> list[str]:
         if ext_sk := find_external_skill_mention(raw_doc):
             errs.append(f"{rel} 违规点名外部技能或命令: {ext_sk}")
         if m_tl := COUPLED_TOOL_RE.search(raw_doc):
-            errs.append(f"{rel} 违规写死特定宿主私有工具名: {m_tl.group(0)}")
+            errs.append(f"{rel} 违规写死特定宿主私有工具名或微件协议: {m_tl.group(0)}")
 
     raw_user = os.environ.get("USERNAME") or os.environ.get("USER") or os.environ.get("LOGNAME") or ""
     username = "" if raw_user.lower() in CI_DEFAULT_USERS else raw_user
@@ -160,18 +163,64 @@ def check_docs_and_assets() -> list[str]:
     return errs
 
 
+def _find_git_root(start: pathlib.Path) -> pathlib.Path | None:
+    cur = start.resolve()
+    while True:
+        if (cur / ".git").exists():
+            return cur
+        if cur.parent == cur:
+            return None
+        cur = cur.parent
+
+
 def check_dist_isolation(scan_root: pathlib.Path | None = None) -> list[str]:
     errs: list[str] = []
     targets = [scan_root] if scan_root else ([REPO_ROOT] if REPO_ROOT else [STUDY_DIR, FEEDBACK_DIR])
     base = scan_root or REPO_ROOT or STUDY_DIR.parent
+    skip_walk_dirs = {".git", ".venv", "__pycache__", "node_modules"}
     for root in targets:
         if not root or not root.exists():
             continue
-        for p in sorted(root.rglob("*")):
-            if ".git" in p.parts:
-                continue
-            if p.name in {"local_config.json", ".venv", "__pycache__", "evals"} or p.suffix in {".pyc", ".pyo"} or "golden_cases" in p.name:
-                errs.append(f"发版目录残留本地私有文件或缓存产物: {p.relative_to(base)}")
+        git_root = _find_git_root(root)
+        git_tracked_or_unignored: list[pathlib.Path] | None = None
+        if git_root is not None:
+            proc = subprocess.run(
+                ["git", "-C", str(git_root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", str(root.resolve())],
+                capture_output=True,
+                timeout=15,
+            )
+            if proc.returncode == 0:
+                raw_entries = [e for e in proc.stdout.decode("utf-8", errors="replace").split("\0") if e]
+                git_tracked_or_unignored = [git_root / rel for rel in raw_entries]
+
+        if git_tracked_or_unignored is not None:
+            for dirpath, dirnames, filenames in os.walk(root):
+                dp = pathlib.Path(dirpath)
+                kept: list[str] = []
+                for d in sorted(dirnames):
+                    cand = dp / d
+                    if d in {"evals"} or "golden_cases" in d:
+                        errs.append(f"发版目录残留本地私有文件或缓存产物: {cand.relative_to(base)}")
+                    elif d not in skip_walk_dirs:
+                        kept.append(d)
+                dirnames[:] = kept
+                for fn in sorted(filenames):
+                    if fn == "local_config.json" or "golden_cases" in fn:
+                        errs.append(f"发版目录残留本地私有文件或缓存产物: {(dp / fn).relative_to(base)}")
+            seen_rel: set[str] = set()
+            for gp in sorted(git_tracked_or_unignored):
+                bad_part = next((part for part in gp.parts if part in {".venv", "__pycache__", "evals", "local_config.json"}), None)
+                if bad_part or gp.suffix in {".pyc", ".pyo"} or "golden_cases" in gp.name:
+                    rel_str = str(gp.relative_to(base))
+                    if rel_str not in seen_rel:
+                        seen_rel.add(rel_str)
+                        errs.append(f"发版目录存在未忽略或被追踪的私有/缓存产物: {rel_str}")
+        else:
+            for p in sorted(root.rglob("*")):
+                if ".git" in p.parts:
+                    continue
+                if p.name in {"local_config.json", ".venv", "__pycache__", "evals"} or p.suffix in {".pyc", ".pyo"} or "golden_cases" in p.name:
+                    errs.append(f"发版目录残留本地私有文件或缓存产物: {p.relative_to(base)}")
     if scan_root or REPO_ROOT:
         repo = scan_root or REPO_ROOT
         for req in ("README.md", "LICENSE", ".gitignore", ".gitattributes"):
@@ -204,10 +253,10 @@ def smoke_test_plot() -> list[str]:
             f"assert '<svg' in pathlib.Path({out_html.as_posix()!r}).read_text(encoding='utf-8')\n"
             f"assert pathlib.Path({out_png.as_posix()!r}).stat().st_size > 1000\n"
             "fig_neg, ax_neg = ph.new_fig()\n"
-            "im_neg = ph.heatmap(ax_neg, [[-10.0, -5.0, -1.0]], vcenter_zero=False)\n"
+            "im_neg = ph.heatmap(ax_neg, [[-10.0, -2.8, -1.0]], vcenter_zero=False)\n"
             "assert im_neg.norm.vmin == -10.0 and im_neg.norm.vmax == -1.0\n"
             "neg_colors = {t.get_text(): t.get_color() for t in ax_neg.texts}\n"
-            "assert neg_colors['-10'] == '#0F172A' and neg_colors['-1'] == 'white', neg_colors\n"
+            "assert neg_colors['-10'] == '#0F172A' and neg_colors['-2.8'] == '#0F172A' and neg_colors['-1'] == 'white', neg_colors\n"
             "ph.save_svg(fig_neg)\n"
             "fig_b, ax_b = ph.new_fig()\n"
             "tt = ax_b.set_title('系数 $a_1$', weight='bold')\n"
@@ -309,7 +358,7 @@ def smoke_test_plot() -> list[str]:
             f"wrap_html = pathlib.Path({(pathlib.Path(tmp) / 'wrapped.html').as_posix()!r})\n"
             f"ph.wrap_image_html({out_png.as_posix()!r}, wrap_html)\n"
             "w_txt = wrap_html.read_text(encoding='utf-8')\n"
-            "assert 'data:image/png;base64,' in w_txt and 'background:transparent' in w_txt\n",
+            "assert 'data:image/png;base64,' in w_txt and 'background:transparent' in w_txt and 'background:#f8fafc' in w_txt\n",
             encoding="utf-8",
         )
         env = os.environ.copy()

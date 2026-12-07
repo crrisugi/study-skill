@@ -463,12 +463,26 @@ def check_notes_dir(
         uses_lesson = True
 
     expected_list: list[str] = []
+    expect_all = False
     if expect_cards is not None:
         for raw_item in expect_cards:
             for part in str(raw_item).split(","):
-                norm = _normalize_expect_spec(part)
+                token = part.strip()
+                if token.lower() in {"all", "*"}:
+                    expect_all = True
+                    continue
+                norm = _normalize_expect_spec(token)
                 if norm and norm not in expected_list:
                     expected_list.append(norm)
+    if expect_all:
+        if not blueprint.is_file():
+            errors.append("全量归档核验失败：目录中缺少 00_伴学脉络蓝图.md")
+        elif not planned_ids:
+            errors.append("全量归档核验失败：00_伴学脉络蓝图.md 未识别到有效计划课次行")
+        else:
+            for cid in planned_ids:
+                if cid not in unstudied_ids and cid not in skipped_ids and cid not in expected_list:
+                    expected_list.append(cid)
 
     missing_cards: list[str] = []
     if expect_cards is not None:
@@ -512,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="伴学落盘笔记自动入库配图、蓝图状态同步与体检工具")
     ap.add_argument("target", type=pathlib.Path, help="待检查的单张笔记 .md 文件或笔记目录路径")
     ap.add_argument("--temp-dir", type=pathlib.Path, action="append", default=None, help="可选指定临时配图源目录（可多次指定，默认取系统临时目录）")
-    ap.add_argument("--expect-cards", action="append", default=None, help="显式指定本次承诺导出的课次列表（逗号分隔或重复传参；缺失按错误返回非零码）")
+    ap.add_argument("--expect-cards", action="append", default=None, help="显式指定本次承诺导出的课次列表（传 all 校验全部已完成课次，或逗号分隔课次列表；缺失返回非零码）")
     ap.add_argument("--json", action="store_true", help="以结构化 JSON 输出体检结果")
     args = ap.parse_args(argv)
     target = args.target

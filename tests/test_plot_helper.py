@@ -101,12 +101,14 @@ class PlotHelperTests(unittest.TestCase):
 
     def test_heatmap_uncentered_negative_ranges_and_contrast_text(self):
         fig, ax = ph.new_fig()
-        image = ph.heatmap(ax, [[-10.0, -5.0, -1.0]], vcenter_zero=False)
+        image = ph.heatmap(ax, [[-10.0, -2.8, -1.0]], vcenter_zero=False)
         self.assertEqual(image.norm.vmin, -10.0)
         self.assertEqual(image.norm.vmax, -1.0)
         cell_colors = {t.get_text(): t.get_color() for t in ax.texts}
         # -10 maps to white lower bound (#FFFFFF) -> must use dark text (#0F172A), NOT invisible white!
         self.assertEqual(cell_colors["-10"], "#0F172A")
+        # -2.8 maps to ~80% blue / 20% white mid-light tint -> WCAG contrast with #0F172A (~4.95:1) beats white (~3.62:1)
+        self.assertEqual(cell_colors["-2.8"], "#0F172A")
         # -1 maps to dark blue upper bound (#2563EB) -> must use white text!
         self.assertEqual(cell_colors["-1"], "white")
         self.assertIn("<svg", ph.save_svg(fig))
@@ -287,6 +289,7 @@ class PlotHelperTests(unittest.TestCase):
         payload = re.search(r"base64,([^\"]+)", text).group(1)
         self.assertEqual(base64.b64decode(payload), data)
         self.assertIn('charset="utf-8"', text)
+        self.assertIn("background:#f8fafc", text)
 
     def test_wrap_svg_is_inert_image_and_preserves_source_encoding(self):
         for encoding in ("utf-8-sig", "utf-16"):

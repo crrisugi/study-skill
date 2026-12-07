@@ -91,12 +91,12 @@ npx skills update
   ```
 - **从卡点池定期提炼**：积累若干条 `~/.study/friction_pool.md` 后，可在任意**普通对话**（无需输入 `/study`）发送：
   > 请读取 `~/.study/friction_pool.md`，剥离具体题目名词，将反复出现的思维与表征卡点提炼合并为 3~5 条简明短句更新至 `~/.study/profile.md`（不写学历背景、免测背书或略步语态要求），完成后清空 `friction_pool.md` 中已提炼的条目。
-- **自定义同步路径（`<技能目录>/local_config.json`）**：已被 `.gitignore` 忽略、升级不会覆盖，可按需在 `skills/study/` 下新建：
+- **自定义同步路径（`~/.study/config.json`）**：配置完全外置于用户目录（技能安装目录保持纯净零本地状态，软链或升级均不受影响），可按需新建 `~/.study/config.json`：
   ```json
   {
     "profile_path": "~/notes/study/profile.md",
     "friction_pool_path": "~/notes/study/friction_pool.md",
-    "feedback_pool_path": "~/notes/study/feedback_pool.md"
+    "ledger_path": "~/notes/study/feedback_pool.md"
   }
   ```
 

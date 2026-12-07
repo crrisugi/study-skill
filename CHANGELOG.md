@@ -9,11 +9,16 @@ All notable changes to `study-skill` will be documented in this file.
   - 新增由 `plot_helper.py` 实测导出的双栏中英公式全转曲矢量配图样例 `assets/demo_nyquist_aliasing.svg` 及免运行会话即可提交的常规安装/运行问题 Issue 模板 `bug_report.md`；`check_notes.py` 新增对无法识别有效计划课次行的异常蓝图显式核对提醒。
 
 ### Changed
-- **主副技能纯中文精修、单课体量拆细、判题证据加固与跨宿主触发解锁（`skills/study/`、`skills/study-feedback/`）**：
-  - 保留 `disable-model-invocation: true` 与 `ADR-02` 无免测豁免红线，解除正文中字面敲入 `/study` 的单一语法限制以兼容各宿主原生显式调用；清理 `1° / 1.1 / 2° / 封存盘 / 双池盲写` 等内部代号并将超长复合句拆为平实短条目；
-  - 排课与开讲前将必要铺垫计入单课范围，跨度过大时在能独立收口处拆细本课并更新蓝图；未跟上且原课容量过大时支持就地收口、余下另排紧邻课次；`workflows/archiving.md` 补入导出前规范非标准课号写法；
-  - 明确问题卡聚焦条件扰动、似是而非误推辨析与代码输出预测，合入“只按学习者实际说出的内容判准，未说出的前提严禁代补计入已验实底座，不用客套夸赞代替判断”证据边界；
-  - `workflows/plotting.md` 补齐缺 `uv` 环境免中断授课的降级路径；`study-feedback` 先在本地生成四要素代码块并透明披露 Formspree 私密转发与公开 GitHub Issue 的可见性差异；`README.md` 重构为一屏效果速览、30 秒上手与按能力分层的环境说明。
+- **热路径声明式减法、配置外置 `~/.study/config.json` 与宿主中立规程收敛（`skills/study/`、`skills/study-feedback/`、`README.md`）**：
+  - 将四要素范式反馈写池模板彻底移出 `study/SKILL.md` 常驻热路径（课中流程质疑当场纠偏，留存反馈单统一归口显式 `/study-feedback`）；废弃技能安装目录内 `local_config.json`，统一外置读取 `~/.study/config.json`（含 `profile_path`、`friction_pool_path`、`ledger_path`），保持技能目录零本地状态；
+  - 从公开 `workflows/plotting.md` 与 `workflows/archiving.md` 剥离单一宿主私有微件协议（门禁 `COUPLED_TOOL_RE` 同步防回灌），补齐“AI 审图与碰撞修调严禁为消除几何告警擅自删改关键公式、方向关系或教学图元”完整性底线；
+  - 保留 `disable-model-invocation: true` 与 `ADR-02` 无免测豁免红线，解除正文中字面敲入 `/study` 的单一语法限制；排课与开讲前将必要铺垫计入单课容量，超载即拆细并刷新蓝图；明确只凭学习者实际说出的内容确认掌握（已讲、自述懂或跳过检测不计入 `已验实底座`）。
+
+### Fixed
+- **绘图对比度、全量归档核验与 Git 感知门禁加固（`plot_helper.py`、`check_notes.py`、`pyproject.toml`、`scripts/lint_study.py`、`tests/`）**：
+  - `plot_helper.py`：`heatmap()` 改为先对 sRGB 分量线性化并按背景实测 WCAG 对比度比选深浅字色（`#0F172A` vs `white`），消除中浅过渡色格误选白字导致对比度不足（`< 4.5:1`）的可读性盲区；`wrap_image_html()` 为内联原图补柔和浅底衬垫（`#f8fafc`），防止透明底深色线条/公式原图在暗色宿主隐身；
+  - `check_notes.py`：新增 `--expect-cards all` 全量导出核验（对照蓝图全部已完成课次并拦截缺蓝图/空计划假绿）；清理 `pyproject.toml` 残留 `check_update.py` 引用；
+  - `scripts/lint_study.py`：`--dist-check` 在 Git 仓库下改为结合 `git ls-files` 校验未忽略/被追踪缓存，兼容技能目录联接挂载日常跑图同时稳守发版纯净度。
 
 ### Removed
 - **彻底去 Release 化并裁撤自研更新器（`check_update.py`、`VERSION`、`release.yml`）**：

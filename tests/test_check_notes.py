@@ -295,6 +295,30 @@ class CheckNotesTests(unittest.TestCase):
         errs, warns, _ = cn.check_notes_dir(bad_dir, self.temp)
         self.assertEqual(errs, [])
         self.assertTrue(any("未识别到有效计划课次行" in w for w in warns))
+        errs_all, _, _ = cn.check_notes_dir(bad_dir, self.temp, expect_cards=["all"])
+        self.assertTrue(any("全量归档核验失败" in e for e in errs_all))
+
+    def test_expect_cards_all_enforces_completed_blueprint_lessons(self):
+        (self.notes / "00_伴学脉络蓝图.md").write_text(
+            "# 00｜课题（已结课）\n\n## 二、动态教学计划\n"
+            "| 课次 | 主题 | 备注 | 状态 |\n| :--- | :--- | :--- | :---: |\n"
+            "| 第 1 课 | 基础 | 无 | 已完成 |\n"
+            "| 第 2 课 | 进阶 | 无 | 已完成 |\n"
+            "| 第 3 课 | 拓展 | 无 | 待学 |\n",
+            encoding="utf-8",
+        )
+        self.md.write_text("# 第 01 课｜向量\n", encoding="utf-8")
+        buf_fail = io.StringIO()
+        with contextlib.redirect_stdout(buf_fail):
+            rc_fail = cn.main([str(self.notes), "--expect-cards", "all", "--json"])
+        self.assertEqual(rc_fail, 1)
+        self.assertIn("第 02 课 尚未落盘", buf_fail.getvalue())
+
+        (self.notes / "第02课_进阶.md").write_text("# 第 02 课｜进阶\n", encoding="utf-8")
+        buf_ok = io.StringIO()
+        with contextlib.redirect_stdout(buf_ok):
+            rc_ok = cn.main([str(self.notes), "--expect-cards", "all", "--json"])
+        self.assertEqual(rc_ok, 0)
 
 
 if __name__ == "__main__":
